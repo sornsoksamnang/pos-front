@@ -1,0 +1,11 @@
+import type { Metadata } from "next";
+import { Register } from "./register";
+
+export const metadata: Metadata = { title: "Register" };
+
+// Rendered in the browser after sign-in, so there is no instant shell to validate.
+export const instant = false;
+
+export default function RegisterPage() {
+  return <Register />;
+}
