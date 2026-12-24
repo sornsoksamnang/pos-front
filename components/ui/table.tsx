@@ -1,4 +1,5 @@
 import { Button } from "./button";
+import { translateHead } from "./translate";
 
 /** A table wrapper with the house style; rows stay plain <tr>/<td>. */
 export function Table({ head, children }: { head: React.ReactNode; children: React.ReactNode }) {
@@ -6,7 +7,7 @@ export function Table({ head, children }: { head: React.ReactNode; children: Rea
     <div className="relative overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
       <table className="w-full text-left text-sm">
         <thead className="border-b border-line bg-page/60 text-xs text-muted [&_th]:px-4 [&_th]:py-3 [&_th]:font-semibold">
-          <tr>{head}</tr>
+          <tr>{translateHead(head)}</tr>
         </thead>
         <tbody className="divide-y divide-line [&_td]:px-4 [&_td]:py-3">{children}</tbody>
       </table>

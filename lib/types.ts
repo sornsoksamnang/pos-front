@@ -2,7 +2,8 @@
 // dates (LocalDate / LocalDateTime) as ISO strings without a time zone.
 
 export type Role = "ADMIN" | "CASHIER";
-export type PaymentMethod = "CASH" | "CARD" | "QR";
+/** SPLIT (several ways) and CREDIT (goods returned in an exchange) are only ever set by the server. */
+export type PaymentMethod = "CASH" | "CARD" | "QR" | "SPLIT" | "CREDIT";
 export type SaleStatus = "COMPLETED" | "PARTLY_REFUNDED" | "REFUNDED" | "VOIDED";
 
 export interface User {
@@ -12,6 +13,9 @@ export interface User {
   role: Role;
   enabled: boolean;
   createdAt: string;
+  /** Null for the main branch. */
+  branchId: number | null;
+  branchName: string | null;
 }
 
 export interface Session {
@@ -39,10 +43,22 @@ export interface Product {
   brandName: string | null;
   modelName: string | null;
   colorName: string | null;
+  brandId: number | null;
+  /** Units in all branches together. */
   availableUnit: number;
+  /** Units in your own branch: what the register can sell. */
+  branchUnit: number;
   salePrice: number | null;
+  /** Today's price while a promotion runs, else null. */
+  promoPrice: number | null;
+  promoName: string | null;
+  /** Each unit is sold with its IMEI. */
+  tracksSerial: boolean;
+  warrantyMonths: number | null;
   imagePath: string | null;
   barcode: string | null;
+  /** False once discontinued. */
+  active: boolean;
 }
 
 /** What the server records when stock is received. */
@@ -76,15 +92,38 @@ export interface ReceiptLine {
   unitPrice: number;
   amount: number;
   imagePath: string | null;
+  /** Given by hand, and by a promotion; both already taken off amount. */
+  discountAmount: number;
+  promotionAmount: number;
+  promotionName: string | null;
+  serials: string[];
+  warrantyUntil: string | null;
+}
+
+export interface PaymentPart {
+  method: PaymentMethod;
+  amount: number;
+  khqrPaymentId?: number | null;
 }
 
 export interface Receipt {
+  /** Set on the slip of a sale made without a connection, which has no number yet. */
+  offline?: boolean;
+  payments: PaymentPart[];
+  pointsEarned: number;
+  pointsRedeemed: number;
+  pointsDiscount: number;
+  /** The customer's points now. */
+  customerPoints: number | null;
+  branchName: string | null;
+  exchangeOfSaleId: number | null;
   saleId: number;
   saleDate: string;
   cashierName: string | null;
   items: ReceiptLine[];
   subtotal: number;
   discountAmount: number | null;
+  discountApprovedBy: string | null;
   totalAmount: number;
   paymentMethod: PaymentMethod;
   amountPaid: number | null;
@@ -119,7 +158,9 @@ export interface Refund {
     productName: string;
     units: number;
     amount: number;
+    serials: string[];
   }[];
+  method: PaymentMethod | null;
 }
 
 export interface SaleRow {
@@ -135,7 +176,16 @@ export interface SaleRow {
 }
 
 export interface NewSale {
-  productSold: { productId: number; numberOfUnit: number }[];
+  productSold: SoldLine[];
+  /** Split payment: card or QR parts. paymentMethod pays the rest. */
+  otherPayments?: PaymentPart[];
+  redeemPoints?: number;
+  /** Made by the till: sending the same sale twice sells it once. */
+  clientId?: string;
+  /** Made without a connection, at saleDate. */
+  offline?: boolean;
+  /** The total on screen; the server refuses the sale if it works out another one. */
+  expectedTotal?: number;
   paymentMethod: PaymentMethod;
   /** Dollars handed over; for cash it can be combined with amountPaidKhr. */
   amountPaid?: number;
@@ -147,6 +197,20 @@ export interface NewSale {
   saleDate?: string;
   /** A QR sale paid by Bakong KHQR: the payment, once PAID, for exactly the total. */
   khqrPaymentId?: number;
+  /** An admin's sign-in, for a cashier's discount above the limit. */
+  discountApproval?: Approval;
+}
+
+export interface SoldLine {
+  productId: number;
+  numberOfUnit: number;
+  serials?: string[];
+  discountAmount?: number;
+}
+
+export interface Approval {
+  username: string;
+  password: string;
 }
 
 export interface SalesSummary {
@@ -166,6 +230,8 @@ export interface SalesSummary {
   grossProfit: number;
   unitsWithoutCost: number;
   revenueByPaymentMethod: Partial<Record<PaymentMethod, number>>;
+  expenses: number;
+  netProfit: number;
 }
 
 export interface DailySales {
@@ -199,6 +265,12 @@ export interface StoreSettings {
   taxRate: number;
   /** Riel for one US dollar. */
   exchangeRate: number;
+  /** Percent of the subtotal a cashier may take off without an admin. */
+  maxCashierDiscount: number;
+  /** Points a customer earns per dollar; 0 turns points off. */
+  pointsPerDollar: number;
+  /** Dollars one point takes off. */
+  pointValue: number;
   updatedAt?: string | null;
 }
 
@@ -209,6 +281,7 @@ export interface Customer {
   createdAt: string;
   visits: number;
   totalSpent: number;
+  points: number;
   lastVisit: string | null;
 }
 
@@ -224,6 +297,9 @@ export interface Shift {
   salesTotal: number;
   cashSales: number;
   cashRefunds: number;
+  /** Put in and taken out by hand. */
+  cashIn: number;
+  cashOut: number;
   expectedCash: number;
   countedUsd: number | null;
   countedKhr: number | null;
@@ -233,7 +309,18 @@ export interface Shift {
   note: string | null;
 }
 
-export type MovementType = "RECEIVED" | "SOLD" | "REFUNDED" | "ADJUSTED";
+export interface CashMovement {
+  id: number;
+  type: "IN" | "OUT";
+  amount: number;
+  reason: string;
+  userName: string | null;
+  createdAt: string;
+}
+
+export type OrderRefundMethod = "TRANSFER" | "CASH";
+
+export type MovementType = "RECEIVED" | "SOLD" | "REFUNDED" | "ADJUSTED" | "TRANSFERRED";
 
 export interface StockMovement {
   id: number;
@@ -246,6 +333,7 @@ export interface StockMovement {
   note: string | null;
   /** The sale behind a sale or refund, or the stock receipt. */
   referenceId: number | null;
+  branchName: string | null;
 }
 
 export type OrderStatus = "PENDING" | "CONFIRMED" | "READY" | "COMPLETED" | "CANCELLED";
@@ -259,6 +347,8 @@ export interface ShopProduct {
   colorName: string | null;
   price: number;
   imagePath: string | null;
+  /** The usual price while a promotion makes price lower. */
+  originalPrice: number | null;
   inStock: boolean;
   unitsLeft: number | null;
 }
@@ -304,6 +394,7 @@ export interface OrderItem {
   /** Staff only: units in stock right now. */
   inStock: number | null;
   imagePath: string | null;
+  tracksSerial: boolean;
 }
 
 /** The shopper's view of an order, found by its code. The phone is masked. */
@@ -347,6 +438,11 @@ export interface OnlineOrder {
   paidAmount: number | null;
   /** What the shopper chose at checkout. */
   payBy: OrderPayment;
+  /** Set once the money for a cancelled, paid order was given back. */
+  refundedAt: string | null;
+  refundMethod: OrderRefundMethod | null;
+  refundNote: string | null;
+  refundedBy: string | null;
 }
 
 /** What POST /products takes. Give modelId or brand + modelName, and colorId or colorName. */
@@ -391,3 +487,121 @@ export interface ShopFilter {
 }
 
 export type ShopSort = "name" | "price_asc" | "price_desc" | "newest";
+
+export interface SerialUnit {
+  serial: string;
+  status: "IN_STOCK" | "SOLD" | "REMOVED";
+  productId: number;
+  productName: string;
+  branchName: string | null;
+  saleId: number | null;
+  saleDate: string | null;
+  customerName: string | null;
+  warrantyUntil: string | null;
+  underWarranty: boolean;
+}
+
+export interface Branch {
+  id: number;
+  name: string;
+  address: string | null;
+  phone: string | null;
+  main: boolean;
+  active: boolean;
+}
+
+export interface BranchUnits {
+  branchId: number;
+  branchName: string;
+  units: number;
+}
+
+/** A percent off one product, one brand, or everything. Both dates are included. */
+export interface Promotion {
+  id: number;
+  name: string;
+  percent: number;
+  brandId: number | null;
+  brandName: string | null;
+  productId: number | null;
+  productName: string | null;
+  startsOn: string;
+  endsOn: string;
+  active: boolean;
+}
+
+export interface Supplier {
+  id: number;
+  name: string;
+  phone: string | null;
+  note: string | null;
+  active: boolean;
+}
+
+export type PurchaseStatus = "ORDERED" | "PARTLY_RECEIVED" | "RECEIVED" | "CANCELLED";
+
+export interface PurchaseOrder {
+  id: number;
+  supplierId: number;
+  supplierName: string;
+  status: PurchaseStatus;
+  note: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  total: number;
+  /** Only filled in when fetched one by one. */
+  items: {
+    id: number;
+    productId: number;
+    productName: string;
+    tracksSerial: boolean;
+    quantity: number;
+    received: number;
+    unitCost: number;
+  }[];
+}
+
+export interface HeldSale {
+  id: number;
+  label: string;
+  /** Only filled in when resumed. */
+  cart: string | null;
+  itemCount: number;
+  total: number;
+  userName: string | null;
+  createdAt: string;
+}
+
+export interface Expense {
+  id: number;
+  spentOn: string;
+  category: string;
+  amount: number;
+  note: string | null;
+  fromDrawer: boolean;
+  branchName: string | null;
+  userName: string | null;
+}
+
+export interface Activity {
+  id: number;
+  username: string | null;
+  action: string;
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface StockCountResult {
+  productId: number;
+  productName: string;
+  expected: number;
+  counted: number;
+  difference: number;
+}
+
+export interface StaffSales {
+  branchName: string;
+  cashierName: string | null;
+  numberOfSales: number;
+  salesTotal: number;
+}

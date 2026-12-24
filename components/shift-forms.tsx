@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { errorMessage } from "@/lib/api";
 import { shifts } from "@/lib/endpoints";
 import { formatMoney, formatRiel, roundMoney, toRiel } from "@/lib/format";
+import { useQueuedSales } from "@/lib/offline";
 import type { Shift } from "@/lib/types";
+import { useAction } from "@/lib/use-submit";
 import { useSession } from "./session-provider";
 import { useStoreSettings } from "./store-settings";
 import { Button, ErrorNote, Field, Text } from "./ui";
@@ -60,20 +61,12 @@ export function OpenShiftForm({ onOpened }: { onOpened: (shift: Shift) => void }
   const { settings } = useStoreSettings();
   const [usd, setUsd] = useState("");
   const [khr, setKhr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useAction();
   const total = cashTotal(usd, khr, settings?.exchangeRate);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      onOpened(await shifts.open(total));
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
+    await act(async () => onOpened(await shifts.open(total)), { stayBusy: true });
   }
 
   return (
@@ -86,6 +79,52 @@ export function OpenShiftForm({ onOpened }: { onOpened: (shift: Shift) => void }
       <Button type="submit" variant="primary" busy={busy} className="w-full">
         Open shift with {formatMoney(total)}
       </Button>
+    </form>
+  );
+}
+
+/** Money that goes in or out of the open drawer without a sale: extra change, petty cash, a bank drop. */
+export function MoveCashForm({
+  type,
+  onMoved,
+  onCancel,
+}: {
+  type: "IN" | "OUT";
+  onMoved: (shift: Shift) => void;
+  onCancel: () => void;
+}) {
+  const { settings } = useStoreSettings();
+  const [usd, setUsd] = useState("");
+  const [khr, setKhr] = useState("");
+  const [reason, setReason] = useState("");
+  const { busy, error, act } = useAction();
+  const total = cashTotal(usd, khr, settings?.exchangeRate);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    await act(async () => onMoved(await shifts.moveCash({ type, amount: total, reason })), { stayBusy: true });
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <CashCount usd={usd} khr={khr} onUsd={setUsd} onKhr={setKhr} autoFocus />
+      <Field
+        label="Reason"
+        required
+        maxLength={255}
+        placeholder={type === "IN" ? "e.g. More change" : "e.g. Drinking water, bank deposit"}
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+      />
+      <ErrorNote>{error}</ErrorNote>
+      <div className="flex gap-2">
+        <Button className="flex-1" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" className="flex-1" busy={busy} disabled={total <= 0}>
+          {type === "IN" ? "Put in" : "Take out"} {formatMoney(total)}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -105,24 +144,22 @@ export function CloseShiftForm({
   const [usd, setUsd] = useState("");
   const [khr, setKhr] = useState("");
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useAction();
   const rate = shift.exchangeRate ?? settings?.exchangeRate;
   const counted = cashTotal(usd, khr, rate ?? undefined);
   const difference = roundMoney(counted - shift.expectedCash);
   const touched = usd !== "" || khr !== "";
+  // Sent after the shift is closed, these sales would be missing from its count.
+  const unsent = useQueuedSales().filter((q) => q.username === user?.username).length;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    setError("");
     const count = { countedUsd: Number(usd) || 0, countedKhr: Number(khr) || 0, note: note || undefined };
-    try {
-      onClosed(shift.cashierId === user?.id ? await shifts.close(count) : await shifts.closeById(shift.id, count));
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
+    await act(
+      async () =>
+        onClosed(shift.cashierId === user?.id ? await shifts.close(count) : await shifts.closeById(shift.id, count)),
+      { stayBusy: true },
+    );
   }
 
   return (
@@ -164,12 +201,17 @@ export function CloseShiftForm({
         value={note}
         onChange={(e) => setNote(e.target.value)}
       />
+      {unsent > 0 ? (
+        <ErrorNote>
+          {`${unsent} offline ${unsent === 1 ? "sale hasn't" : "sales haven't"} been sent yet. Send or remove them first, or this count will be wrong.`}
+        </ErrorNote>
+      ) : null}
       {error ? <ErrorNote>{error}</ErrorNote> : null}
       <div className="flex gap-2">
         <Button className="flex-1" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" className="flex-1" busy={busy} disabled={!touched}>
+        <Button type="submit" variant="primary" className="flex-1" busy={busy} disabled={!touched || unsent > 0}>
           Close shift
         </Button>
       </div>

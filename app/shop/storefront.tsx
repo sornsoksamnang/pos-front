@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CloseIcon, FilterIcon, SearchIcon } from "@/components/icons";
 import { productImageSrc } from "@/components/product-thumb";
-import { Button, cx, Dialog, ErrorNote, Pager, QuantityStepper, Text } from "@/components/ui";
+import { Button, Checkbox, cx, Dialog, ErrorNote, Pager, QuantityStepper, Text, TextButton } from "@/components/ui";
 import { shop } from "@/lib/endpoints";
 import { formatMoney, formatRiel, toRiel } from "@/lib/format";
 import { swatchFor } from "@/lib/color-swatch";
@@ -169,8 +169,7 @@ export function Storefront() {
               </button>
             ))}
             {chips.length > 1 ? (
-              <button
-                type="button"
+              <TextButton
                 onClick={() => {
                   setQuery("");
                   update({
@@ -182,10 +181,9 @@ export function Storefront() {
                     q: undefined,
                   });
                 }}
-                className="text-sm font-semibold text-brand-strong hover:underline"
               >
                 Clear all
-              </button>
+              </TextButton>
             ) : null}
           </div>
 
@@ -304,15 +302,13 @@ function FilterPanel({
         </FilterGroup>
       ) : null}
 
-      <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-line bg-surface px-3 py-3 font-medium">
-        <input
-          type="checkbox"
-          checked={Boolean(filter.inStock)}
-          onChange={(event) => update({ stock: event.target.checked })}
-          className="size-5 accent-[var(--color-brand)]"
-        />
+      <Checkbox
+        className="rounded-xl border border-line bg-surface px-3 py-3"
+        checked={Boolean(filter.inStock)}
+        onChange={(event) => update({ stock: event.target.checked })}
+      >
         In stock only
-      </label>
+      </Checkbox>
     </div>
   );
 }
@@ -417,7 +413,14 @@ function ShopCard({ product, rate }: { product: ShopProduct; rate: number | null
             {product.name}
           </Link>
         </h2>
-        <p className="mt-2 text-xl font-bold tracking-tight">{formatMoney(product.price)}</p>
+        <p className="mt-2 text-xl font-bold tracking-tight">
+          {formatMoney(product.price)}
+          {product.originalPrice != null ? (
+            <Text as="span" tone="muted" size="base" weight="medium" className="ml-2 line-through">
+              {formatMoney(product.originalPrice)}
+            </Text>
+          ) : null}
+        </p>
         {riel ? (
           <Text tone="muted" size="sm">
             {formatRiel(riel)}

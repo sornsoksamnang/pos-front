@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { formatDay, formatMoney, toIsoDate } from "@/lib/format";
 import type { DailySales } from "@/lib/types";
+import { Text } from "./ui";
 
 /** The API only returns days that had sales; fill the gaps so the x-axis is real time. */
 function fillDays(rows: DailySales[], from: string, to: string): DailySales[] {
@@ -52,11 +53,11 @@ export function DailyRevenueChart({
     <figure>
       <div className="relative">
         <div className="flex">
-          <div className="relative w-16 shrink-0 text-right text-xs text-muted" style={{ height }}>
+          <Text as="div" tone="muted" size="xs" className="relative w-16 shrink-0 text-right" style={{ height }}>
             <span className="absolute top-0 right-2 -translate-y-1/2">{formatMoney(max)}</span>
             <span className="absolute top-1/2 right-2 -translate-y-1/2">{formatMoney(max / 2)}</span>
             <span className="absolute right-2 bottom-0 translate-y-1/2">$0</span>
-          </div>
+          </Text>
 
           <div
             className="relative flex flex-1 items-end border-b border-line-strong"
@@ -98,13 +99,13 @@ export function DailyRevenueChart({
           </div>
         </div>
 
-        <div className="ml-16 flex pt-2 text-xs text-muted">
+        <Text as="div" tone="muted" size="xs" className="ml-16 flex pt-2">
           {days.map((day, index) => (
             <span key={day.date} className="flex-1 text-center whitespace-nowrap">
               {index % labelEvery === 0 ? formatDay(day.date) : ""}
             </span>
           ))}
-        </div>
+        </Text>
       </div>
 
       {compact ? null : (

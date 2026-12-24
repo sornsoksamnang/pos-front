@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { errorMessage } from "@/lib/api";
+import { useAction } from "@/lib/use-submit";
 import { RegisterIcon } from "./icons";
 import { useSession } from "./session-provider";
 import { Button, ErrorNote, Field, Text } from "./ui";
@@ -10,20 +9,12 @@ const storeName = process.env.NEXT_PUBLIC_STORE_NAME || "POS";
 
 export function SignIn() {
   const { signIn } = useSession();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, act } = useAction();
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    setBusy(true);
-    setError("");
-    try {
-      await signIn(String(form.get("username")).trim(), String(form.get("password")));
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
+    await act(() => signIn(String(form.get("username")).trim(), String(form.get("password"))), { stayBusy: true });
   }
 
   return (

@@ -19,7 +19,8 @@ export function toRiel(dollars: number, rate: number | null | undefined) {
 
 /** Round to cents the way the server does, so totals shown before a sale match the receipt. */
 export function roundMoney(value: number) {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  // toFixed first: 1.005 * 100 is 100.49999999999999 in binary, but is meant as 100.5.
+  return Math.round(Number((value * 100).toFixed(6))) / 100;
 }
 
 // The API sends LocalDateTime without a zone ("2026-12-13T09:41:00"), which the
@@ -55,4 +56,7 @@ export function daysAgo(days: number) {
   return toIsoDate(date);
 }
 
-export const paymentLabel = { CASH: "Cash", CARD: "Card", QR: "QR" } as const;
+export const paymentLabel = { CASH: "Cash", CARD: "Card", QR: "QR", SPLIT: "Split", CREDIT: "Exchange" } as const;
+
+/** The ways someone can choose to pay. */
+export const payMethods = ["CASH", "CARD", "QR"] as const;

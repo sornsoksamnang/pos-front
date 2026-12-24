@@ -1,17 +1,15 @@
 "use client";
 
-import { useState } from "react";
 import { useCurrentUser } from "@/components/session-provider";
 import { useToast } from "@/components/toast";
 import { Button, ErrorNote, Field, Page, PageHeader } from "@/components/ui";
-import { errorMessage } from "@/lib/api";
 import { auth } from "@/lib/endpoints";
+import { useAction } from "@/lib/use-submit";
 
 export function Account() {
   const { user } = useCurrentUser();
   const toast = useToast();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, act } = useAction();
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -24,17 +22,11 @@ export function Account() {
       return;
     }
 
-    setBusy(true);
-    setError("");
-    try {
+    await act(async () => {
       await auth.changePassword(String(form.get("currentPassword")), next);
       formElement.reset();
       toast("Password changed.");
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (

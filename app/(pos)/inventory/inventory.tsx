@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronIcon, DownloadIcon, SearchIcon } from "@/components/icons";
+import { ChevronIcon, DownloadIcon } from "@/components/icons";
 import { ProductThumb } from "@/components/product-thumb";
 import { useToast } from "@/components/toast";
 import {
   Badge,
   Button,
+  Checkbox,
+  DetailList,
   Dialog,
   EmptyRow,
   ErrorNote,
@@ -14,7 +16,9 @@ import {
   Page,
   PageHeader,
   Pager,
+  SearchField,
   Spinner,
+  Stat,
   Table,
   Text,
 } from "@/components/ui";
@@ -31,13 +35,16 @@ import {
   PhotoDialog,
   ReceiveStockDialog,
   SetPriceDialog,
+  TrackingDialog,
 } from "./dialogs";
 
-type Action = { kind: "stock" | "price" | "adjust" | "barcode" | "photo"; product: Product } | { kind: "new" } | null;
+type Action =
+  { kind: "stock" | "price" | "adjust" | "barcode" | "photo" | "tracking"; product: Product } | { kind: "new" } | null;
 
 export function Inventory() {
   const [query, setQuery] = useState("");
   const [inStockOnly, setInStockOnly] = useState(false);
+  const [discontinued, setDiscontinued] = useState(false);
   const [page, setPage] = useState(1);
   const [action, setAction] = useState<Action>(null);
   const [openId, setOpenId] = useState<number | null>(null);
@@ -58,13 +65,23 @@ export function Inventory() {
     }
   }
 
-  const list = useResource(`${debouncedQuery}|${inStockOnly}|${page}`, () =>
-    products.search({ q: debouncedQuery, inStock: inStockOnly, page, limit: 25 }),
+  const list = useResource(`${debouncedQuery}|${inStockOnly}|${discontinued}|${page}`, () =>
+    products.search({ q: debouncedQuery, inStock: inStockOnly, discontinued, page, limit: 25 }),
   );
   const detail = useResource(openId === null ? null : `${openId}#${detailVersion}`, () => products.get(openId!));
 
   const rows = list.data?.list ?? [];
   const pagination = list.data?.pagination;
+
+  async function toggleActive(product: Product) {
+    try {
+      await products.setActive(product.id, !product.active);
+      toast(product.active ? `${product.name} is discontinued.` : `${product.name} is back on sale.`);
+      done();
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    }
+  }
 
   function done() {
     setAction(null);
@@ -88,32 +105,34 @@ export function Inventory() {
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <label className="relative w-full max-w-md">
-          <span className="sr-only">Search products</span>
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(1);
-            }}
-            placeholder="Search by brand, model or colour"
-            className="h-11 w-full rounded-[10px] border border-line-strong bg-surface pr-3 pl-11 shadow-card focus:border-brand focus:ring-4 focus:ring-brand/15 focus:outline-none"
-          />
-        </label>
-        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium select-none">
-          <input
-            type="checkbox"
-            checked={inStockOnly}
-            onChange={(event) => {
-              setInStockOnly(event.target.checked);
-              setPage(1);
-            }}
-            className="size-4 accent-brand"
-          />
+        <SearchField
+          label="Search products"
+          placeholder="Search by brand, model or colour"
+          value={query}
+          onChange={(value) => {
+            setQuery(value);
+            setPage(1);
+          }}
+          className="w-full max-w-md"
+        />
+        <Checkbox
+          checked={inStockOnly}
+          onChange={(event) => {
+            setInStockOnly(event.target.checked);
+            setPage(1);
+          }}
+        >
           In stock only
-        </label>
+        </Checkbox>
+        <Checkbox
+          checked={discontinued}
+          onChange={(event) => {
+            setDiscontinued(event.target.checked);
+            setPage(1);
+          }}
+        >
+          Show discontinued
+        </Checkbox>
       </div>
 
       <ErrorNote>{list.error}</ErrorNote>
@@ -150,6 +169,7 @@ export function Inventory() {
                   <Text as="span" tone="muted">
                     {product.brandName ?? "No brand"}
                   </Text>
+                  {product.active ? null : <Badge tone="neutral">Discontinued</Badge>}
                 </div>
               </div>
             </td>
@@ -193,10 +213,12 @@ export function Inventory() {
         {detail.data && !detail.loading ? (
           <ProductDetail
             product={detail.data}
+            onToggleActive={() => toggleActive(detail.data!)}
             onReceive={() => setAction({ kind: "stock", product: detail.data! })}
             onPrice={() => setAction({ kind: "price", product: detail.data! })}
             onAdjust={() => setAction({ kind: "adjust", product: detail.data! })}
             onBarcode={() => setAction({ kind: "barcode", product: detail.data! })}
+            onTracking={() => setAction({ kind: "tracking", product: detail.data! })}
             onPhoto={() => setAction({ kind: "photo", product: detail.data! })}
             historyKey={detailVersion}
           />
@@ -232,6 +254,11 @@ export function Inventory() {
         onClose={() => setAction(null)}
         onDone={done}
       />
+      <TrackingDialog
+        product={action?.kind === "tracking" ? action.product : null}
+        onClose={() => setAction(null)}
+        onDone={done}
+      />
       <NewProductDialog open={action?.kind === "new"} onClose={() => setAction(null)} onDone={done} />
     </Page>
   );
@@ -245,22 +272,27 @@ function StockBadge({ units }: { units: number }) {
 
 function ProductDetail({
   product,
+  onToggleActive,
   onReceive,
   onPrice,
   onAdjust,
   onBarcode,
   onPhoto,
+  onTracking,
   historyKey,
 }: {
   product: Product;
+  onToggleActive: () => void;
   onReceive: () => void;
   onPrice: () => void;
   onAdjust: () => void;
   onBarcode: () => void;
   onPhoto: () => void;
+  onTracking: () => void;
   /** Changes after any stock change, so the history reloads. */
   historyKey: number;
 }) {
+  const byBranch = useResource(`branch-units-${product.id}-${historyKey}`, () => products.branchUnits(product.id));
   const stockValue = product.salePrice != null ? product.salePrice * product.availableUnit : null;
 
   return (
@@ -273,41 +305,52 @@ function ProductDetail({
         </div>
       </div>
 
-      <div className="mt-6 grid grid-cols-2 gap-3">
-        <div className="rounded-xl bg-page p-4">
-          <Text tone="muted" size="sm">
-            In stock
-          </Text>
-          <p className="mt-1 text-2xl font-bold">{product.availableUnit}</p>
-        </div>
-        <div className="rounded-xl bg-page p-4">
-          <Text tone="muted" size="sm">
-            Sale price
-          </Text>
-          <p className="mt-1 text-2xl font-bold">
-            {product.salePrice != null ? formatMoney(product.salePrice) : "Not set"}
-          </p>
-        </div>
-      </div>
+      <dl className="mt-6 grid grid-cols-2 gap-3">
+        <Stat
+          label="In stock"
+          value={product.availableUnit}
+          note={
+            (byBranch.data?.length ?? 0) > 1
+              ? byBranch.data!.map((b) => (
+                  <Text as="dd" key={b.branchId} tone="muted" size="sm">
+                    {b.branchName}: {b.units}
+                  </Text>
+                ))
+              : null
+          }
+        />
+        <Stat
+          label="Sale price"
+          value={product.salePrice != null ? formatMoney(product.salePrice) : "Not set"}
+          note={
+            product.promoPrice != null ? (
+              <Text as="dd" tone="go" size="sm">
+                {formatMoney(product.promoPrice)} now: {product.promoName}
+              </Text>
+            ) : null
+          }
+        />
+      </dl>
 
-      <dl className="mt-6 divide-y divide-line text-sm">
-        {[
+      <DetailList
+        className="mt-6"
+        rows={[
           ["Brand", product.brandName ?? "–"],
           ["Model", product.modelName ?? "–"],
           ["Colour", product.colorName ?? "–"],
           ["Barcode", product.barcode ?? "None"],
+          ["IMEI", product.tracksSerial ? "Asked for at each sale" : "Not tracked"],
+          ["Warranty", product.warrantyMonths ? `${product.warrantyMonths} months` : "None"],
           ["Stock value at sale price", stockValue != null ? formatMoney(stockValue) : "–"],
           ["Product number", `#${product.id}`],
-        ].map(([label, value]) => (
-          <div key={label} className="flex justify-between py-2.5">
-            <Text as="dt" tone="muted">
-              {label}
-            </Text>
-            <dd className="font-medium">{value}</dd>
-          </div>
-        ))}
-      </dl>
+        ]}
+      />
 
+      {product.active ? null : (
+        <Notice tone="neutral" className="mt-4 text-sm">
+          Discontinued: hidden from the register and the online shop. Its history is kept.
+        </Notice>
+      )}
       {product.salePrice == null ? (
         <Notice tone="warn" className="mt-4 text-sm">
           This product can&apos;t be sold until it has a price.
@@ -327,8 +370,14 @@ function ProductDetail({
         <Button variant="ghost" onClick={onBarcode}>
           {product.barcode ? "Change barcode" : "Add barcode"}
         </Button>
-        <Button variant="ghost" className="col-span-2" onClick={onPhoto}>
+        <Button variant="ghost" onClick={onTracking}>
+          IMEI and warranty
+        </Button>
+        <Button variant="ghost" onClick={onPhoto}>
           {product.imagePath ? "Change photo" : "Add photo"}
+        </Button>
+        <Button variant="ghost" className="col-span-2" onClick={onToggleActive}>
+          {product.active ? "Discontinue product" : "Put back on sale"}
         </Button>
       </div>
 
@@ -342,6 +391,7 @@ const movementLabel: Record<MovementType, string> = {
   SOLD: "Sold",
   REFUNDED: "Returned",
   ADJUSTED: "Corrected",
+  TRANSFERRED: "Moved",
 };
 
 /** Every change to the stock count, newest first, so a number that looks wrong can be explained. */
@@ -376,6 +426,7 @@ function StockHistory({ productId }: { productId: number }) {
                 <Text tone="muted">
                   {formatDateTime(m.createdAt)}
                   {m.userName ? `, ${m.userName}` : ""}
+                  {m.branchName ? `, ${m.branchName}` : ""}
                 </Text>
                 {m.note ? <Text tone="muted">{m.note}</Text> : null}
               </div>

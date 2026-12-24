@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
+import { t } from "@/lib/i18n";
 import { cx } from "./cx";
 
 interface DialogProps {
@@ -21,15 +22,21 @@ export function Dialog({ open, title, onClose, children, width = "max-w-md", var
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
+    if (!open) return;
+    dialog.showModal();
+    // Also runs when Next.js keeps this page hidden after going to another one: a modal left open there
+    // would block every click on the new page.
+    return () => dialog.close();
   }, [open]);
 
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={onClose}
+      onClose={() => {
+        // "close" arrives late; ignore it when the dialog has been opened again since.
+        if (!ref.current?.open) onClose();
+      }}
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}
@@ -42,7 +49,7 @@ export function Dialog({ open, title, onClose, children, width = "max-w-md", var
         <div className={variant === "sheet" ? "flex h-full flex-col p-5 sm:p-6" : "p-6"}>
           <div className="mb-5 flex items-start justify-between gap-4">
             <h2 id={titleId} className="text-xl font-semibold">
-              {title}
+              {t(title)}
             </h2>
             <button
               type="button"

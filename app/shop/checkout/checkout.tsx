@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ProductThumb } from "@/components/product-thumb";
 import { Button, Card, cx, ErrorNote, Field, Notice, Text, TextLink } from "@/components/ui";
-import { errorMessage } from "@/lib/api";
 import { shop } from "@/lib/endpoints";
 import { formatMoney, formatRiel, roundMoney, toRiel } from "@/lib/format";
+import { useAction } from "@/lib/use-submit";
 import { useCart } from "../cart";
 import { useShopInfo } from "../shop-frame";
 import { useShopper } from "../shopper";
@@ -22,8 +22,7 @@ export function Checkout() {
   const [phone, setPhone] = useState(account?.phone ?? "");
   const [note, setNote] = useState("");
   const [payNow, setPayNow] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useAction();
   const khqr = Boolean(info?.khqr);
   const paying = khqr && payNow;
 
@@ -32,26 +31,24 @@ export function Checkout() {
 
   async function placeOrder(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const order = await shop.placeOrder({
-        name,
-        phone,
-        note: note || undefined,
-        items: cart.lines.map((line) => ({
-          productId: line.product.id,
-          quantity: line.quantity,
-        })),
-        payBy: paying ? "KHQR" : "COUNTER",
-      });
-      cart.rememberOrder(order.code);
-      cart.clear();
-      router.push(`/shop/order/${order.code}`);
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
+    await act(
+      async () => {
+        const order = await shop.placeOrder({
+          name,
+          phone,
+          note: note || undefined,
+          items: cart.lines.map((line) => ({
+            productId: line.product.id,
+            quantity: line.quantity,
+          })),
+          payBy: paying ? "KHQR" : "COUNTER",
+        });
+        cart.rememberOrder(order.code);
+        cart.clear();
+        router.push(`/shop/order/${order.code}`);
+      },
+      { stayBusy: true },
+    );
   }
 
   if (cart.lines.length === 0) {

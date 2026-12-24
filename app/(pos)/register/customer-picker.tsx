@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { CustomerForm } from "@/components/customer-form";
-import { PlusIcon, SearchIcon } from "@/components/icons";
-import { Dialog, ErrorNote, Input, Spinner, Text } from "@/components/ui";
+import { PlusIcon } from "@/components/icons";
+import { Dialog, ErrorNote, SearchField, Spinner, Text, TextButton } from "@/components/ui";
 import { customers } from "@/lib/endpoints";
 import { formatMoney } from "@/lib/format";
 import type { Customer } from "@/lib/types";
@@ -40,18 +40,7 @@ function Picker({ onPick, onClose }: { onPick: (customer: Customer) => void; onC
   const list = results.data?.list ?? [];
   return (
     <div className="space-y-3">
-      <label className="relative block">
-        <span className="sr-only">Name or phone</span>
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-muted" />
-        <Input
-          type="search"
-          autoFocus
-          placeholder="Name or phone"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          className="pl-10"
-        />
-      </label>
+      <SearchField label="Name or phone" placeholder="Name or phone" value={query} onChange={setQuery} autoFocus />
       <ErrorNote>{results.error}</ErrorNote>
       <ul className="max-h-72 divide-y divide-line overflow-y-auto rounded-xl border border-line">
         {list.map((customer) => (
@@ -86,17 +75,17 @@ function Picker({ onPick, onClose }: { onPick: (customer: Customer) => void; onC
         ) : null}
       </ul>
       <div className="flex justify-between gap-2">
-        <button
-          type="button"
+        <TextButton
+          className="inline-flex items-center gap-1.5"
+
           onClick={() => setAdding(true)}
-          className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-strong hover:underline"
         >
           <PlusIcon className="size-4" />
           {search ? `Add “${search}” as a new customer` : "Add a new customer"}
-        </button>
-        <button type="button" onClick={onClose} className="text-sm font-semibold text-muted hover:text-ink">
+        </TextButton>
+        <TextButton tone="muted" onClick={onClose}>
           Skip
-        </button>
+        </TextButton>
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import { cx } from "./cx";
 import { Text } from "./text";
 
@@ -23,7 +24,7 @@ export function StatCard({ label, value, note, warn, highlight }: StatCardProps)
       )}
     >
       <Text size="sm" weight="medium" tone={highlight ? undefined : "muted"} className={quiet}>
-        {label}
+        {t(label)}
       </Text>
       <p className="mt-2 truncate text-2xl font-bold tracking-tight sm:text-3xl">{value ?? "–"}</p>
       {note ? (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import { t } from "@/lib/i18n";
 import { cx } from "./cx";
 
 const inputStyles =
@@ -17,7 +18,7 @@ export function Field({ label, hint, className, ...rest }: FieldProps) {
   return (
     <div className={className}>
       <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink-soft">
-        {label}
+        {t(label)}
       </label>
       <input id={id} className={inputStyles} {...rest} />
       {hint ? <p className="mt-1 text-sm text-muted">{hint}</p> : null}
@@ -34,7 +35,7 @@ export function SelectField({ label, className, children, ...rest }: SelectField
   return (
     <div className={className}>
       <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink-soft">
-        {label}
+        {t(label)}
       </label>
       <select id={id} className={inputStyles} {...rest}>
         {children}

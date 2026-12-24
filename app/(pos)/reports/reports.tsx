@@ -21,7 +21,8 @@ import {
 } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { exports, reports, type DateRange } from "@/lib/endpoints";
-import { daysAgo, formatMoney, paymentLabel, roundMoney } from "@/lib/format";
+import { daysAgo, formatMoney, paymentLabel, payMethods, roundMoney } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import type { PaymentMethod, SalesSummary } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
 import { DailyRevenueChart } from "@/components/daily-revenue-chart";
@@ -41,6 +42,7 @@ export function Reports() {
   const summary = useResource(key, () => reports.summary(range));
   const daily = useResource(key, () => reports.daily(range));
   const top = useResource(`${key}|${topLimit}`, () => reports.topProducts(range, topLimit));
+  const staff = useResource(key, () => reports.staff(range));
   const lowStock = useResource(`low-${threshold}`, () => reports.lowStock(threshold));
 
   const s = summary.data;
@@ -53,7 +55,7 @@ export function Reports() {
         <ExportButton label="Items CSV" run={() => exports.saleItems(range)} />
       </PageHeader>
 
-      <ErrorNote>{summary.error || daily.error || top.error || lowStock.error}</ErrorNote>
+      <ErrorNote>{summary.error || daily.error || top.error || staff.error || lowStock.error}</ErrorNote>
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard
@@ -102,6 +104,33 @@ export function Reports() {
           </Card>
         </div>
       </div>
+
+      <section className="mt-6">
+        <h2 className="mb-3 font-semibold">{t("Sales by staff")}</h2>
+        <Table
+          head={
+            <>
+              <th>Name</th>
+              <th>Branch</th>
+              <th className="text-right">Sales</th>
+              <th className="text-right">Total</th>
+            </>
+          }
+        >
+          {(staff.data ?? []).map((row) => (
+            <tr key={`${row.branchName}-${row.cashierName}`}>
+              <td className="font-medium">{row.cashierName ?? "Unknown"}</td>
+              <td className="text-muted">{row.branchName}</td>
+              <td className="text-right">{row.numberOfSales}</td>
+              <td className="text-right font-semibold">{formatMoney(row.salesTotal)}</td>
+            </tr>
+          ))}
+          {staff.data?.length === 0 ? <EmptyRow colSpan={4}>No sales in this period.</EmptyRow> : null}
+        </Table>
+        <Text tone="muted" size="sm" className="mt-2">
+          Before refunds. Voided sales are left out.
+        </Text>
+      </section>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <section>
@@ -247,6 +276,8 @@ function ProfitBreakdown({ summary: s }: { summary: SalesSummary }) {
     { label: "VAT to pay", value: s.taxes, sign: "−", hide: s.taxes <= 0 },
     { label: "Cost of goods sold", value: s.costOfGoods, sign: "−" },
     { label: "Gross profit", value: s.grossProfit, strong: true },
+    { label: "Expenses", value: s.expenses, sign: "−", hide: s.expenses <= 0 },
+    { label: "Net profit", value: s.netProfit, strong: true, hide: s.expenses <= 0 },
   ];
 
   return (
@@ -262,7 +293,7 @@ function ProfitBreakdown({ summary: s }: { summary: SalesSummary }) {
                 : "flex justify-between py-1.5"
             }
           >
-            <dt className={row.strong ? undefined : "text-muted"}>{row.label}</dt>
+            <dt className={row.strong ? undefined : "text-muted"}>{t(row.label)}</dt>
             <dd>
               {row.sign && row.value > 0 ? row.sign : ""}
               {formatMoney(row.value)}
@@ -279,8 +310,12 @@ function ProfitBreakdown({ summary: s }: { summary: SalesSummary }) {
 }
 
 function PaymentSplit({ summary }: { summary: SalesSummary }) {
-  const methods = Object.keys(paymentLabel) as PaymentMethod[];
-  const total = methods.reduce((sum, m) => sum + (summary.revenueByPaymentMethod[m] ?? 0), 0);
+  // Split sales are counted under the ways they were paid, so only methods with money show up here.
+  const methods = (Object.keys(paymentLabel) as PaymentMethod[]).filter(
+    (m) => payMethods.some((p) => p === m) || summary.revenueByPaymentMethod[m],
+  );
+  // Refunds can take a method below zero; shares are of the money that came in, so none passes 100%.
+  const total = methods.reduce((sum, m) => sum + Math.max(0, summary.revenueByPaymentMethod[m] ?? 0), 0);
 
   if (total === 0)
     return (
@@ -293,12 +328,11 @@ function PaymentSplit({ summary }: { summary: SalesSummary }) {
     <ul className="space-y-4">
       {methods.map((method) => {
         const amount = summary.revenueByPaymentMethod[method] ?? 0;
-        // Refunds can take a method below zero for the period; the bar just stays empty.
         const share = Math.max(0, amount) / total;
         return (
           <li key={method}>
             <div className="mb-1.5 flex justify-between text-sm">
-              <span className="font-medium">{paymentLabel[method]}</span>
+              <span className="font-medium">{t(paymentLabel[method])}</span>
               <span>
                 {formatMoney(amount)}{" "}
                 <Text as="span" tone="muted">

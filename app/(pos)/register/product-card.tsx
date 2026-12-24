@@ -4,15 +4,16 @@ import { PlusIcon } from "@/components/icons";
 import { ProductThumb } from "@/components/product-thumb";
 import { cx, Text } from "@/components/ui";
 import { formatMoney } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import type { Product } from "@/lib/types";
 
 export function canSell(product: Product) {
-  return product.availableUnit > 0 && product.salePrice != null;
+  return product.active && product.branchUnit > 0 && product.salePrice != null;
 }
 
 export function ProductCard({ product, inCart, onAdd }: { product: Product; inCart: number; onAdd: () => void }) {
   const sellable = canSell(product);
-  const lowStock = product.availableUnit > 0 && product.availableUnit <= 3;
+  const lowStock = product.branchUnit > 0 && product.branchUnit <= 3;
 
   return (
     <button
@@ -35,14 +36,21 @@ export function ProductCard({ product, inCart, onAdd }: { product: Product; inCa
         </span>
       ) : null}
 
-      <span className="mt-3 px-1 leading-snug font-semibold">{product.name}</span>
+      <span className="mt-3 px-1 leading-snug font-semibold wrap-anywhere">{product.name}</span>
       <Text as="span" tone="muted" size="sm" className="px-1">
         {product.brandName ?? "No brand"}
       </Text>
 
       <span className="mt-auto flex items-center justify-between gap-2 px-1 pt-3">
         {product.salePrice != null ? (
-          <span className="text-lg font-bold">{formatMoney(product.salePrice)}</span>
+          <span className="text-lg font-bold">
+            {formatMoney(product.promoPrice ?? product.salePrice)}
+            {product.promoPrice != null ? (
+              <Text as="span" tone="muted" size="sm" className="ml-1.5 line-through">
+                {formatMoney(product.salePrice)}
+              </Text>
+            ) : null}
+          </span>
         ) : (
           <Text as="span" tone="stop" size="sm" weight="semibold">
             No price
@@ -57,10 +65,10 @@ export function ProductCard({ product, inCart, onAdd }: { product: Product; inCa
       <span
         className={cx(
           "px-1 pt-1 text-xs font-semibold",
-          product.availableUnit === 0 ? "text-stop" : lowStock ? "text-warn" : "text-muted",
+          product.branchUnit <= 0 ? "text-stop" : lowStock ? "text-warn" : "text-muted",
         )}
       >
-        {product.availableUnit === 0 ? "Sold out" : `${product.availableUnit} in stock`}
+        {product.branchUnit <= 0 ? t("Sold out") : `${product.branchUnit} ${t("in stock")}`}
       </span>
     </button>
   );

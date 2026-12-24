@@ -1,4 +1,5 @@
 import { cx } from "./cx";
+import { translate } from "./translate";
 
 export type TextTone = "ink" | "soft" | "muted" | "go" | "warn" | "stop";
 type TextSize = "xs" | "sm" | "base" | "lg" | "xl" | "2xl" | "3xl";
@@ -31,7 +32,7 @@ const weights: Record<TextWeight, string> = {
 };
 
 interface TextProps extends React.HTMLAttributes<HTMLElement> {
-  as?: "p" | "span" | "dt" | "dd" | "strong";
+  as?: "p" | "span" | "div" | "dt" | "dd" | "strong";
   /** Leave tone, size or weight out to inherit it from the parent. */
   tone?: TextTone;
   size?: TextSize;
@@ -39,11 +40,13 @@ interface TextProps extends React.HTMLAttributes<HTMLElement> {
 }
 
 /** Coloured text: <Text tone="stop" size="sm">Sold out</Text>. */
-export function Text({ as: Tag = "p", tone, size, weight, className, ...rest }: TextProps) {
+export function Text({ as: Tag = "p", tone, size, weight, className, children, ...rest }: TextProps) {
   return (
     <Tag
       className={cx(tone && tones[tone], size && sizes[size], weight && weights[weight], className) || undefined}
       {...rest}
-    />
+    >
+      {translate(children)}
+    </Tag>
   );
 }

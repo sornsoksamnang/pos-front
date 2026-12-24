@@ -3,13 +3,14 @@
 import { useId, useState } from "react";
 import { PhotoPicker } from "@/components/photo-picker";
 import { productImageSrc } from "@/components/product-thumb";
-import { useToast } from "@/components/toast";
-import { Button, Dialog, ErrorNote, Field, Text } from "@/components/ui";
+import { SerialsField } from "@/components/serials-field";
+import { Button, Checkbox, Choice, Dialog, ErrorNote, Field, FormActions, SelectField, Text } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
-import { catalog, products } from "@/lib/endpoints";
+import { catalog, products, purchases } from "@/lib/endpoints";
 import { formatMoney } from "@/lib/format";
 import type { Product } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
+import { useSubmit } from "@/lib/use-submit";
 
 interface ProductDialogProps {
   product: Product | null;
@@ -17,71 +18,147 @@ interface ProductDialogProps {
   onDone: () => void;
 }
 
-/** Shared submit handling: busy flag, error message, toast on success. */
-function useSubmit() {
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function run<T>(task: () => Promise<T>, successMessage: string | ((result: T) => string), onDone: () => void) {
-    setBusy(true);
-    setError("");
-    try {
-      const result = await task();
-      toast(typeof successMessage === "function" ? successMessage(result) : successMessage);
-      onDone();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return { busy, error, setError, run };
-}
-
 export function ReceiveStockDialog({ product, onClose, onDone }: ProductDialogProps) {
-  const { busy, error, run } = useSubmit();
-
   return (
     <Dialog open={product !== null} onClose={onClose} title={`Receive stock: ${product?.name ?? ""}`}>
-      {product ? (
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            const units = Number(form.get("units"));
-            const cost = Number(form.get("cost"));
-            run(
-              () => products.receiveStock(product.id, units, cost),
-              // Confirm with what the server recorded, not what was typed.
-              (received) =>
-                `Received ${received.importUnit} × ${product.name} at ${formatMoney(received.pricePerUnit)} each.`,
-              onDone,
-            );
-          }}
-        >
-          <Text tone="muted" size="sm">
-            Currently {product.availableUnit} in stock.
-          </Text>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Units received" name="units" type="number" min={1} step={1} required autoFocus />
-            <Field
-              label="Cost per unit"
-              name="cost"
-              type="number"
-              min={0.1}
-              step={0.01}
-              required
-              hint="Used for profit reports."
-            />
-          </div>
-          <ErrorNote>{error}</ErrorNote>
-          <DialogActions onCancel={onClose} busy={busy} label="Add to stock" />
-        </form>
-      ) : null}
+      {product ? <ReceiveStockForm product={product} onClose={onClose} onDone={onDone} /> : null}
     </Dialog>
+  );
+}
+
+function ReceiveStockForm({ product, onClose, onDone }: ProductDialogProps & { product: Product }) {
+  const { busy, error, run } = useSubmit();
+  const suppliers = useResource("suppliers", purchases.suppliers);
+  const [units, setUnits] = useState("");
+  const [serials, setSerials] = useState<string[]>([]);
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        run(
+          () =>
+            products.receiveStock(product.id, Number(units), Number(form.get("cost")), {
+              serials: serials.length > 0 ? serials : undefined,
+              supplierId: Number(form.get("supplier")) || undefined,
+            }),
+          // Confirm with what the server recorded, not what was typed.
+          (received) =>
+            `Received ${received.importUnit} × ${product.name} at ${formatMoney(received.pricePerUnit)} each.`,
+          onDone,
+        );
+      }}
+    >
+      <Text tone="muted" size="sm">
+        Currently {product.branchUnit} in stock in your branch.
+      </Text>
+      <div className="grid grid-cols-2 gap-3">
+        <Field
+          label="Units received"
+          type="number"
+          min={1}
+          step={1}
+          required
+          autoFocus
+          value={units}
+          onChange={(event) => {
+            setUnits(event.target.value);
+            setSerials((all) => all.slice(0, Number(event.target.value) || 0));
+          }}
+        />
+        <Field
+          label="Cost per unit"
+          name="cost"
+          type="number"
+          min={0.1}
+          step={0.01}
+          required
+          hint="Used for profit reports."
+        />
+      </div>
+      <SelectField label="Supplier" name="supplier" defaultValue="">
+        <option value="">Not recorded</option>
+        {suppliers.data
+          ?.filter((s) => s.active)
+          .map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+      </SelectField>
+      {product.tracksSerial ? <SerialsField value={serials} onChange={setSerials} max={Number(units) || 0} /> : null}
+      <ErrorNote>{error}</ErrorNote>
+      <FormActions onCancel={onClose} busy={busy} label="Add to stock" />
+    </form>
+  );
+}
+
+/** Whether each unit has an IMEI, its warranty, and the numbers of units already in stock. */
+export function TrackingDialog({ product, onClose, onDone }: ProductDialogProps) {
+  return (
+    <Dialog open={product !== null} onClose={onClose} title={`IMEI and warranty: ${product?.name ?? ""}`}>
+      {product ? <TrackingForm product={product} onClose={onClose} onDone={onDone} /> : null}
+    </Dialog>
+  );
+}
+
+function TrackingForm({ product, onClose, onDone }: ProductDialogProps & { product: Product }) {
+  const { busy, error, run } = useSubmit();
+  const [tracks, setTracks] = useState(product.tracksSerial);
+  const [serials, setSerials] = useState<string[]>([]);
+  const known = useResource(`serials-${product.id}`, () => products.serials(product.id));
+  const unknown = Math.max(0, product.branchUnit - (known.data?.length ?? 0));
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const months = Number(new FormData(event.currentTarget).get("months")) || 0;
+        run(
+          async () => {
+            await products.setTracking(product.id, tracks, months);
+            if (tracks && serials.length > 0) await products.addSerials(product.id, serials);
+          },
+          "Saved.",
+          onDone,
+        );
+      }}
+    >
+      <Checkbox checked={tracks} onChange={(event) => setTracks(event.target.checked)}>
+        Ask for the IMEI of each unit sold
+      </Checkbox>
+      <Field
+        label="Warranty (months)"
+        name="months"
+        type="number"
+        min={0}
+        max={120}
+        step={1}
+        defaultValue={product.warrantyMonths ?? 0}
+        hint="Starts on the day of the sale and is printed on the receipt. 0 for none."
+      />
+      {tracks ? (
+        <>
+          <Text tone="muted" size="sm">
+            {known.data?.length ?? 0} of {product.branchUnit} in your branch have a known IMEI. The others can be
+            entered here, or when they are sold.
+          </Text>
+          {unknown > 0 ? (
+            <SerialsField label="IMEI in stock" value={serials} onChange={setSerials} max={unknown} />
+          ) : null}
+          {known.data?.length ? (
+            <Text tone="muted" size="sm" className="max-h-32 overflow-y-auto rounded-xl bg-page p-3 break-all">
+              {known.data.map((unit) => unit.serial).join(", ")}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+      <ErrorNote>{error || known.error}</ErrorNote>
+      <FormActions onCancel={onClose} busy={busy} label="Save" />
+    </form>
   );
 }
 
@@ -119,7 +196,7 @@ export function SetPriceDialog({ product, onClose, onDone }: ProductDialogProps)
             }
           />
           <ErrorNote>{error}</ErrorNote>
-          <DialogActions onCancel={onClose} busy={busy} label="Save price" />
+          <FormActions onCancel={onClose} busy={busy} label="Save price" />
         </form>
       ) : null}
     </Dialog>
@@ -341,7 +418,7 @@ function NewProductForm({
 
       <div className="border-t border-line pt-4">
         <ErrorNote>{error || brands.error || colors.error}</ErrorNote>
-        <DialogActions onCancel={onClose} busy={busy} label="Add product" disabled={!ready} />
+        <FormActions onCancel={onClose} busy={busy} label="Add product" disabled={!ready} />
       </div>
     </form>
   );
@@ -393,32 +470,10 @@ function SuggestField({
   );
 }
 
-function DialogActions({
-  onCancel,
-  busy,
-  label,
-  disabled,
-}: {
-  onCancel: () => void;
-  busy: boolean;
-  label: string;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="flex justify-end gap-2 pt-2">
-      <Button variant="ghost" onClick={onCancel}>
-        Cancel
-      </Button>
-      <Button type="submit" variant="primary" busy={busy} disabled={disabled}>
-        {label}
-      </Button>
-    </div>
-  );
-}
-
 export function AdjustStockDialog({ product, onClose, onDone }: ProductDialogProps) {
   const { busy, error, run } = useSubmit();
   const [direction, setDirection] = useState<"remove" | "add">("remove");
+  const [serials, setSerials] = useState<string[]>([]);
 
   return (
     <Dialog open={product !== null} onClose={onClose} title={`Correct stock: ${product?.name ?? ""}`}>
@@ -432,39 +487,34 @@ export function AdjustStockDialog({ product, onClose, onDone }: ProductDialogPro
             const reason = String(form.get("reason"));
             const quantity = direction === "remove" ? -units : units;
             run(
-              () => products.adjustStock(product.id, quantity, reason),
+              () => products.adjustStock(product.id, quantity, reason, serials.length > 0 ? serials : undefined),
               (movement) => `${product.name}: ${movement.balanceAfter} in stock now.`,
-              onDone,
+              () => {
+                setSerials([]);
+                onDone();
+              },
             );
           }}
         >
           <Text tone="muted" size="sm">
             For changes that aren&apos;t a sale or a delivery: damaged, lost, or a stock count that doesn&apos;t match.
-            Currently {product.availableUnit} in stock.
+            Currently {product.branchUnit} in stock in your branch.
           </Text>
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-page p-1">
-            {(["remove", "add"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={direction === value}
-                onClick={() => setDirection(value)}
-                className={
-                  direction === value
-                    ? "rounded-[10px] bg-surface py-2 text-sm font-semibold shadow-card"
-                    : "rounded-[10px] py-2 text-sm font-semibold text-muted hover:text-ink"
-                }
-              >
-                {value === "remove" ? "Take away" : "Add"}
-              </button>
-            ))}
-          </div>
+          <Choice
+            label="Add or take away"
+            options={[
+              { value: "remove", label: "Take away" },
+              { value: "add", label: "Add" },
+            ]}
+            value={direction}
+            onChange={setDirection}
+          />
           <Field
             label="Units"
             name="units"
             type="number"
             min={1}
-            max={direction === "remove" ? product.availableUnit : undefined}
+            max={direction === "remove" ? product.branchUnit : undefined}
             step={1}
             required
             autoFocus
@@ -476,8 +526,9 @@ export function AdjustStockDialog({ product, onClose, onDone }: ProductDialogPro
             maxLength={255}
             placeholder={direction === "remove" ? "Screen cracked in storage" : "Found in the back room"}
           />
+          {product.tracksSerial ? <SerialsField value={serials} onChange={setSerials} max={1000} /> : null}
           <ErrorNote>{error}</ErrorNote>
-          <DialogActions onCancel={onClose} busy={busy} label="Save correction" />
+          <FormActions onCancel={onClose} busy={busy} label="Save correction" />
         </form>
       ) : null}
     </Dialog>
@@ -516,7 +567,7 @@ export function BarcodeDialog({ product, onClose, onDone }: ProductDialogProps) 
             }}
           />
           <ErrorNote>{error}</ErrorNote>
-          <DialogActions onCancel={onClose} busy={busy} label="Save barcode" />
+          <FormActions onCancel={onClose} busy={busy} label="Save barcode" />
         </form>
       ) : null}
     </Dialog>

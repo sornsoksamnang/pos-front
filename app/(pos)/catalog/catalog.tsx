@@ -2,7 +2,6 @@
 
 import { ProductThumb } from "@/components/product-thumb";
 import { useState } from "react";
-import { SearchIcon } from "@/components/icons";
 import { useToast } from "@/components/toast";
 import {
   Badge,
@@ -11,20 +10,22 @@ import {
   Dialog,
   ErrorNote,
   Field,
+  FormActions,
   Page,
   PageHeader,
   Pager,
+  SearchField,
   SelectField,
   Spinner,
   Text,
 } from "@/components/ui";
-import { errorMessage } from "@/lib/api";
 import { catalog, products } from "@/lib/endpoints";
 import { brandTint } from "@/lib/brand-colors";
 import { formatMoney } from "@/lib/format";
 import type { Brand, Color, Model } from "@/lib/types";
 import { useDebounced } from "@/lib/use-debounced";
 import { useResource } from "@/lib/use-resource";
+import { useAction } from "@/lib/use-submit";
 import { NewProductDialog } from "../inventory/dialogs";
 
 type Editing =
@@ -72,20 +73,17 @@ export function Catalog() {
 
       <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
         <section aria-label="Brands" className="self-start rounded-2xl border border-line bg-surface shadow-card">
-          <label className="relative block border-b border-line p-3">
-            <span className="sr-only">Search brands</span>
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-6 size-5 -translate-y-1/2 text-muted" />
-            <input
-              type="search"
+          <div className="border-b border-line p-3">
+            <SearchField
+              label="Search brands"
+              placeholder="Search brands"
               value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
+              onChange={(value) => {
+                setQuery(value);
                 setPage(1);
               }}
-              placeholder="Search brands"
-              className="h-10 w-full rounded-[10px] border border-line-strong pr-3 pl-10 focus:border-brand focus:ring-4 focus:ring-brand/15 focus:outline-none"
             />
-          </label>
+          </div>
 
           <ErrorNote>{brands.error}</ErrorNote>
 
@@ -333,8 +331,7 @@ function BrandPanel({
 function ColorsPanel({ colors, error, onAdded }: { colors?: Color[]; error?: string; onAdded: () => void }) {
   const toast = useToast();
   const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [addError, setAddError] = useState("");
+  const { busy, error: addError, setError: setAddError, act } = useAction();
 
   async function add(event: React.FormEvent) {
     event.preventDefault();
@@ -344,18 +341,12 @@ function ColorsPanel({ colors, error, onAdded }: { colors?: Color[]; error?: str
       setAddError(`${trimmed} is already on the list.`);
       return;
     }
-    setBusy(true);
-    setAddError("");
-    try {
+    await act(async () => {
       await catalog.createColor(trimmed);
       toast(`${trimmed} added.`);
       setName("");
       onAdded();
-    } catch (err) {
-      setAddError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -411,8 +402,7 @@ function NameForm({
   onCancel: () => void;
   onSubmit: (name: string) => Promise<void>;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useAction();
 
   return (
     <form
@@ -421,26 +411,12 @@ function NameForm({
         event.preventDefault();
         const name = String(new FormData(event.currentTarget).get("name")).trim();
         if (!name) return;
-        setBusy(true);
-        setError("");
-        try {
-          await onSubmit(name);
-        } catch (err) {
-          setError(errorMessage(err));
-          setBusy(false);
-        }
+        await act(() => onSubmit(name), { stayBusy: true });
       }}
     >
       <Field label={label} name="name" defaultValue={initial} required autoFocus maxLength={maxLength} hint={hint} />
       <ErrorNote>{error}</ErrorNote>
-      <div className="flex justify-end gap-2 pt-2">
-        <Button variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button type="submit" variant="primary" busy={busy}>
-          {action}
-        </Button>
-      </div>
+      <FormActions onCancel={onCancel} busy={busy} label={action} />
     </form>
   );
 }
@@ -473,8 +449,7 @@ function NewModelForm({
 }) {
   const [brandId, setBrandId] = useState(brand ? String(brand.id) : "");
   const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useAction();
   const brands = useResource(brand ? null : "all-brands", () => catalog.brands());
   const chosen = brand ?? brands.data?.list.find((b) => String(b.id) === brandId) ?? null;
 
@@ -484,15 +459,13 @@ function NewModelForm({
       onSubmit={async (event) => {
         event.preventDefault();
         if (!chosen || !name.trim()) return;
-        setBusy(true);
-        setError("");
-        try {
-          const model = await catalog.createModel(chosen.id, name.trim());
-          onDone(chosen, model.name);
-        } catch (err) {
-          setError(errorMessage(err));
-          setBusy(false);
-        }
+        await act(
+          async () => {
+            const model = await catalog.createModel(chosen.id, name.trim());
+            onDone(chosen, model.name);
+          },
+          { stayBusy: true },
+        );
       }}
     >
       {brand ? null : (
@@ -522,14 +495,7 @@ function NewModelForm({
         onChange={(event) => setName(event.target.value)}
       />
       <ErrorNote>{error || brands.error}</ErrorNote>
-      <div className="flex justify-end gap-2 pt-2">
-        <Button variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button type="submit" variant="primary" busy={busy} disabled={!chosen || !name.trim()}>
-          Add model
-        </Button>
-      </div>
+      <FormActions onCancel={onCancel} busy={busy} disabled={!chosen || !name.trim()} label="Add model" />
     </form>
   );
 }

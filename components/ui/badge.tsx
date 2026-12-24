@@ -1,4 +1,5 @@
 import { cx } from "./cx";
+import { translate } from "./translate";
 import { toneSurface, type Tone } from "./tone";
 
 interface BadgeProps {
@@ -19,7 +20,7 @@ export function Badge({ tone = "neutral", size = "sm", className, children }: Ba
         className,
       )}
     >
-      {children}
+      {translate(children)}
     </span>
   );
 }

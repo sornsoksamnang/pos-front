@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { errorMessage } from "@/lib/api";
 import { customers } from "@/lib/endpoints";
 import type { Customer } from "@/lib/types";
+import { useAction } from "@/lib/use-submit";
 import { Button, ErrorNote, Field } from "./ui";
 
 /** Add or edit a customer. Phone is optional but unique, so it can find them again at the till. */
@@ -22,20 +22,17 @@ export function CustomerForm({
   const looksLikePhone = /^[\d\s+-]{6,}$/.test(initialName.trim());
   const [name, setName] = useState(customer?.name ?? (looksLikePhone ? "" : initialName));
   const [phone, setPhone] = useState(customer?.phone ?? (looksLikePhone ? initialName.trim() : ""));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useAction();
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const input = { name, phone: phone || undefined };
-      onSaved(customer ? await customers.update(customer.id, input) : await customers.create(input));
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
+    await act(
+      async () => {
+        const input = { name, phone: phone || undefined };
+        onSaved(customer ? await customers.update(customer.id, input) : await customers.create(input));
+      },
+      { stayBusy: true },
+    );
   }
 
   return (

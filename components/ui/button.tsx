@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { cx } from "./cx";
 import { Spinner } from "./spinner";
+import { translate } from "./translate";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -48,7 +49,7 @@ export function Button({
       {...rest}
     >
       {busy ? <Spinner /> : null}
-      {children}
+      {translate(children)}
     </button>
   );
 }

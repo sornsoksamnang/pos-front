@@ -85,7 +85,14 @@ function Detail({ product }: { product: ShopProduct }) {
         <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">{product.name}</h1>
 
         <div className="mt-5">
-          <p className="text-3xl font-bold">{formatMoney(product.price)}</p>
+          <p className="text-3xl font-bold">
+            {formatMoney(product.price)}
+            {product.originalPrice != null ? (
+              <Text as="span" tone="muted" size="base" weight="medium" className="ml-2 line-through">
+                {formatMoney(product.originalPrice)}
+              </Text>
+            ) : null}
+          </p>
           {riel ? <Text tone="muted">{formatRiel(riel)}</Text> : null}
           {info && info.taxRate > 0 ? (
             <Text tone="muted" size="sm" className="mt-1">

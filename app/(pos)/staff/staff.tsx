@@ -10,6 +10,7 @@ import {
   EmptyRow,
   ErrorNote,
   Field,
+  FormActions,
   Page,
   PageHeader,
   SelectField,
@@ -18,10 +19,11 @@ import {
   Text,
 } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
-import { users } from "@/lib/endpoints";
+import { branches, users } from "@/lib/endpoints";
 import { formatDay } from "@/lib/format";
 import type { Role, User } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
+import { useAction } from "@/lib/use-submit";
 
 type Editing = { kind: "new" } | { kind: "edit" | "password"; user: User } | null;
 
@@ -65,6 +67,7 @@ export function Staff() {
             <th>Name</th>
             <th>Username</th>
             <th>Role</th>
+            <th className="hidden md:table-cell">Branch</th>
             <th>Status</th>
             <th className="hidden md:table-cell">Added</th>
             <th className="sr-only">Actions</th>
@@ -88,6 +91,7 @@ export function Staff() {
             <td>
               <Badge tone={user.role === "ADMIN" ? "go" : "neutral"}>{roleLabel[user.role]}</Badge>
             </td>
+            <td className="hidden md:table-cell">{user.branchName ?? "Main shop"}</td>
             <td>{user.enabled ? <Badge tone="go">Active</Badge> : <Badge>Disabled</Badge>}</td>
             <td className="hidden text-muted md:table-cell">
               {user.createdAt ? formatDay(user.createdAt.slice(0, 10)) : "–"}
@@ -110,7 +114,7 @@ export function Staff() {
           </tr>
         ))}
         {!staff.data && staff.loading ? (
-          <EmptyRow colSpan={6}>
+          <EmptyRow colSpan={7}>
             <Spinner />
           </EmptyRow>
         ) : null}
@@ -154,20 +158,8 @@ interface FormProps {
 }
 
 function useFormSubmit(onDone: (message: string) => void) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function submit(task: () => Promise<string>) {
-    setBusy(true);
-    setError("");
-    try {
-      onDone(await task());
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
-  }
-
+  const { busy, error, act } = useAction();
+  const submit = (task: () => Promise<string>) => act(async () => onDone(await task()), { stayBusy: true });
   return { busy, error, submit };
 }
 
@@ -186,6 +178,7 @@ function NewUserForm({ onCancel, onDone }: FormProps) {
             username: String(form.get("username")).trim(),
             password: String(form.get("password")),
             role: form.get("role") as Role,
+            branchId: Number(form.get("branch")) || undefined,
           });
           return `${displayName(created)} can now sign in.`;
         });
@@ -213,6 +206,7 @@ function NewUserForm({ onCancel, onDone }: FormProps) {
         <option value="CASHIER">Cashier: sells and sees their own sales</option>
         <option value="ADMIN">Admin: everything, including stock, reports and staff</option>
       </SelectField>
+      <BranchField />
       <ErrorNote>{error}</ErrorNote>
       <FormActions onCancel={onCancel} busy={busy} label="Add staff member" />
     </form>
@@ -232,6 +226,7 @@ function EditUserForm({ user, isSelf, onCancel, onDone }: FormProps & { user: Us
           await users.update(user.id, {
             fullName: String(form.get("fullName")).trim(),
             ...(isSelf ? {} : { role: form.get("role") as Role }),
+            branchId: Number(form.get("branch")) || undefined,
           });
           return "Changes saved.";
         });
@@ -245,8 +240,9 @@ function EditUserForm({ user, isSelf, onCancel, onDone }: FormProps & { user: Us
         <option value="CASHIER">Cashier</option>
         <option value="ADMIN">Admin</option>
       </SelectField>
+      <BranchField current={user.branchId} />
       {isSelf ? (
-        <Text tone="muted" size="sm" className="-mt-2">
+        <Text tone="muted" size="sm">
           You can&apos;t change your own role.
         </Text>
       ) : null}
@@ -287,15 +283,18 @@ function ResetPasswordForm({ user, onCancel, onDone }: FormProps & { user: User 
   );
 }
 
-function FormActions({ onCancel, busy, label }: { onCancel: () => void; busy: boolean; label: string }) {
+/** Hidden while there is only one branch. */
+function BranchField({ current }: { current?: number | null }) {
+  const list = useResource("branches", branches.list);
+  const open = list.data?.filter((b) => b.active || b.id === current) ?? [];
+  if (open.length < 2) return null;
   return (
-    <div className="flex justify-end gap-2 pt-2">
-      <Button variant="ghost" onClick={onCancel}>
-        Cancel
-      </Button>
-      <Button type="submit" variant="primary" busy={busy}>
-        {label}
-      </Button>
-    </div>
+    <SelectField label="Branch" name="branch" defaultValue={current ?? open.find((b) => b.main)?.id}>
+      {open.map((b) => (
+        <option key={b.id} value={b.id}>
+          {b.name}
+        </option>
+      ))}
+    </SelectField>
   );
 }

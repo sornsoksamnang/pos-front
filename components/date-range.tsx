@@ -2,6 +2,7 @@
 
 import { daysAgo, toIsoDate } from "@/lib/format";
 import type { DateRange } from "@/lib/endpoints";
+import { t } from "@/lib/i18n";
 import { cx, Text } from "./ui";
 
 function startOfMonth() {
@@ -39,7 +40,7 @@ export function DateRangePicker({ value, onChange }: { value: DateRange; onChang
                 active ? "bg-brand-soft text-brand-strong" : "text-muted hover:bg-page hover:text-ink",
               )}
             >
-              {preset.label}
+              {t(preset.label)}
             </button>
           );
         })}

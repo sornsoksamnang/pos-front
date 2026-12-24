@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useSession } from "@/components/session-provider";
-import { CloseShiftForm, OpenShiftForm } from "@/components/shift-forms";
+import { CloseShiftForm, MoveCashForm, OpenShiftForm } from "@/components/shift-forms";
 import { useToast } from "@/components/toast";
 import {
   Badge,
@@ -16,6 +16,7 @@ import {
   PageHeader,
   Pager,
   Spinner,
+  Stat,
   Table,
   Text,
 } from "@/components/ui";
@@ -29,6 +30,8 @@ export function Shifts() {
   const toast = useToast();
   const [page, setPage] = useState(1);
   const [closing, setClosing] = useState<Shift | null>(null);
+  const [moving, setMoving] = useState<"IN" | "OUT" | null>(null);
+  const [cashOf, setCashOf] = useState<Shift | null>(null);
   const current = useResource("shift-current", () => shifts.current());
   const history = useResource(`shifts-${page}`, () => shifts.list(page));
 
@@ -76,6 +79,8 @@ export function Shifts() {
                   <Button variant="primary" onClick={() => setClosing(open)}>
                     Count and close
                   </Button>
+                  <Button onClick={() => setMoving("IN")}>Cash in</Button>
+                  <Button onClick={() => setMoving("OUT")}>Cash out</Button>
                   <ButtonLink href="/register" variant="ghost">
                     Go to the register
                   </ButtonLink>
@@ -94,11 +99,13 @@ export function Shifts() {
 
         {open ? (
           <Card title="So far">
-            <dl className="grid grid-cols-2 gap-3 px-5 pb-5 sm:grid-cols-4">
+            <dl className="grid grid-cols-2 gap-3 px-5 pb-5 sm:grid-cols-3">
               <Stat label="Sales" value={String(open.numberOfSales)} note={formatMoney(open.salesTotal)} />
               <Stat label="Cash taken" value={formatMoney(open.cashSales)} />
               <Stat label="Cash refunded" value={formatMoney(open.cashRefunds)} />
-              <Stat label="Should be in the drawer" value={formatMoney(open.expectedCash)} strong />
+              <Stat label="Put in" value={formatMoney(open.cashIn)} />
+              <Stat label="Taken out" value={formatMoney(open.cashOut)} />
+              <Stat label="Should be in the drawer" value={formatMoney(open.expectedCash)} highlight />
             </dl>
           </Card>
         ) : (
@@ -141,7 +148,18 @@ export function Shifts() {
                 {formatMoney(shift.salesTotal)}
               </Text>
             </td>
-            <td className="text-right tabular-nums">{formatMoney(shift.expectedCash)}</td>
+            <td className="text-right tabular-nums">
+              {formatMoney(shift.expectedCash)}
+              {shift.cashIn > 0 || shift.cashOut > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setCashOf(shift)}
+                  className="ml-auto block text-xs font-semibold text-brand-strong hover:underline"
+                >
+                  Cash in / out
+                </button>
+              ) : null}
+            </td>
             <td className="text-right tabular-nums">
               {shift.countedCash != null ? formatMoney(shift.countedCash) : "–"}
               {shift.countedKhr ? (
@@ -170,6 +188,28 @@ export function Shifts() {
       {pagination ? <Pager page={pagination.pageNumber} totalPages={pagination.totalPages} onChange={setPage} /> : null}
 
       <Dialog
+        open={moving !== null}
+        onClose={() => setMoving(null)}
+        title={moving === "IN" ? "Put cash in the drawer" : "Take cash out of the drawer"}
+      >
+        {moving ? (
+          <MoveCashForm
+            type={moving}
+            onCancel={() => setMoving(null)}
+            onMoved={(shift) => {
+              setMoving(null);
+              reloadAll();
+              toast(`Saved. The drawer should hold ${formatMoney(shift.expectedCash)}.`);
+            }}
+          />
+        ) : null}
+      </Dialog>
+
+      <Dialog open={cashOf !== null} onClose={() => setCashOf(null)} title="Cash in and out">
+        {cashOf ? <CashList shiftId={cashOf.id} /> : null}
+      </Dialog>
+
+      <Dialog
         open={closing !== null}
         onClose={() => setClosing(null)}
         title={closing && closing.id !== open?.id ? `Close ${closing.cashierName}'s shift` : "Close your shift"}
@@ -180,17 +220,27 @@ export function Shifts() {
   );
 }
 
-function Stat({ label, value, note, strong }: { label: string; value: string; note?: string; strong?: boolean }) {
+function CashList({ shiftId }: { shiftId: number }) {
+  const list = useResource(`shift-cash-${shiftId}`, () => shifts.cash(shiftId));
+  if (!list.data) return list.error ? <ErrorNote>{list.error}</ErrorNote> : <Spinner />;
   return (
-    <div className={strong ? "rounded-xl bg-brand-soft p-3.5 text-brand-strong" : "rounded-xl bg-page p-3.5"}>
-      <dt className={strong ? "text-sm" : "text-sm text-muted"}>{label}</dt>
-      <dd className="truncate text-xl font-bold">{value}</dd>
-      {note ? (
-        <Text as="dd" tone="muted" size="sm">
-          {note}
-        </Text>
-      ) : null}
-    </div>
+    <ul className="divide-y divide-line text-sm">
+      {list.data.map((c) => (
+        <li key={c.id} className="flex justify-between gap-4 py-2.5">
+          <span>
+            <span className="font-semibold">{c.reason}</span>
+            <Text tone="muted">
+              {formatDateTime(c.createdAt)}
+              {c.userName ? `, ${c.userName}` : ""}
+            </Text>
+          </span>
+          <Text tone={c.type === "IN" ? "go" : "stop"} weight="bold">
+            {c.type === "IN" ? "+" : "−"}
+            {formatMoney(c.amount)}
+          </Text>
+        </li>
+      ))}
+    </ul>
   );
 }
 

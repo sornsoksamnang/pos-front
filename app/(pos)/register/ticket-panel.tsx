@@ -3,10 +3,21 @@
 import { useState } from "react";
 import { PersonIcon } from "@/components/icons";
 import { ProductThumb } from "@/components/product-thumb";
-import { Button, cx, ErrorNote, QuantityStepper, Text } from "@/components/ui";
-import { formatMoney, formatRiel, paymentLabel, toIsoDate } from "@/lib/format";
-import type { PaymentMethod } from "@/lib/types";
-import { cashSuggestions, lineTotal, rielSuggestions, type CartLine, type DiscountMode } from "./cart";
+import { SerialsField } from "@/components/serials-field";
+import { Button, Choice, cx, ErrorNote, Input, QuantityStepper, Text, TextButton } from "@/components/ui";
+import { products } from "@/lib/endpoints";
+import { formatMoney, formatRiel, paymentLabel, payMethods, toIsoDate } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import { useResource } from "@/lib/use-resource";
+import {
+  cashSuggestions,
+  lineDiscount,
+  lineTotal,
+  rielSuggestions,
+  unitPrice,
+  type CartLine,
+  type DiscountMode,
+} from "./cart";
 import { CustomerPicker } from "./customer-picker";
 import type { Ticket } from "./use-ticket";
 
@@ -18,14 +29,16 @@ interface TicketPanelProps {
   onCharge: () => void;
   /** QR sales show a Bakong KHQR for the total and finish once it's paid. */
   khqr: boolean;
+  /** Puts the sale aside; not offered in an exchange. */
+  onHold?: () => void;
 }
 
-export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, khqr }: TicketPanelProps) {
+export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, khqr, onHold }: TicketPanelProps) {
   return (
     <div className="flex min-h-full flex-col">
       <div className="flex items-center justify-between pb-3">
         <h2 className="text-lg font-bold">
-          Current sale
+          {t("Current sale")}
           {ticket.itemCount > 0 ? (
             <Text as="span" tone="muted" size="sm" weight="medium" className="ml-2">
               {ticket.itemCount} {ticket.itemCount === 1 ? "item" : "items"}
@@ -33,9 +46,16 @@ export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, kh
           ) : null}
         </h2>
         {ticket.lines.length > 0 ? (
-          <Button size="sm" variant="ghost" onClick={ticket.clear}>
-            Clear
-          </Button>
+          <span className="flex">
+            {onHold ? (
+              <Button size="sm" variant="ghost" onClick={onHold}>
+                Hold sale
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" onClick={ticket.clear}>
+              Clear
+            </Button>
+          </span>
         ) : null}
       </div>
 
@@ -44,12 +64,12 @@ export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, kh
       <div className="-mx-1 min-h-32 flex-1 px-1">
         {ticket.lines.length === 0 ? (
           <div className="grid h-full min-h-32 place-items-center rounded-xl border border-dashed border-line-strong px-4 text-center text-muted">
-            Tap a product to add it here.
+            {t("Tap a product to add it here.")}
           </div>
         ) : (
           <ul className="space-y-2">
             {ticket.lines.map((line) => (
-              <LineRow key={line.product.id} line={line} onChange={(q) => ticket.setQuantity(line.product.id, q)} />
+              <LineRow key={line.product.id} line={line} ticket={ticket} />
             ))}
           </ul>
         )}
@@ -63,6 +83,29 @@ export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, kh
           onValueChange={ticket.setDiscountInput}
           disabled={ticket.lines.length === 0}
         />
+        {ticket.pointsOn ? (
+          <div>
+            <label className="flex items-center gap-2 text-sm font-medium text-ink-soft">
+              {t("Use points")}
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={ticket.customer?.points}
+                step={1}
+                placeholder={`0 of ${ticket.customer?.points}`}
+                value={ticket.pointsInput}
+                onChange={(event) => ticket.setPointsInput(event.target.value)}
+                className="flex-1"
+              />
+            </label>
+            {ticket.pointsProblem ? (
+              <Text tone="stop" size="sm" className="mt-1">
+                That&apos;s more points than the customer has or the sale needs.
+              </Text>
+            ) : null}
+          </div>
+        ) : null}
 
         <dl className="space-y-1.5 text-sm">
           <div className="flex justify-between">
@@ -73,20 +116,26 @@ export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, kh
           </div>
           {ticket.discount > 0 ? (
             <div className={cx("flex justify-between", ticket.discountTooLarge ? "text-stop" : "text-brand-strong")}>
-              <dt>Discount</dt>
+              <dt>{t("Discount")}</dt>
               <dd>−{formatMoney(ticket.discount)}</dd>
             </div>
+          ) : null}
+          {ticket.pointsDiscount > 0 ? (
+            <Text as="div" tone="go" className="flex justify-between">
+              <dt>{t("Points")}</dt>
+              <dd>−{formatMoney(ticket.pointsDiscount)}</dd>
+            </Text>
           ) : null}
           {ticket.taxRate > 0 ? (
             <div className="flex justify-between">
               <Text as="dt" tone="muted">
-                VAT {ticket.taxRate}%
+                {t("VAT")} {ticket.taxRate}%
               </Text>
               <dd>{formatMoney(ticket.tax)}</dd>
             </div>
           ) : null}
           <div className="flex items-baseline justify-between pt-1">
-            <dt className="text-base font-semibold">Total</dt>
+            <dt className="text-base font-semibold">{t("Total")}</dt>
             <dd className="text-right">
               <span className="block text-3xl font-bold tracking-tight">{formatMoney(ticket.total)}</span>
               {ticket.totalKhr != null && ticket.lines.length > 0 ? (
@@ -96,46 +145,49 @@ export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, kh
               ) : null}
             </dd>
           </div>
+          {ticket.credit > 0 ? (
+            <Text as="div" tone="go" className="flex justify-between">
+              <dt>{t("Exchange")}</dt>
+              <dd>−{formatMoney(ticket.credit)}</dd>
+            </Text>
+          ) : null}
+          {ticket.creditBack > 0 && ticket.lines.length > 0 ? (
+            <Text as="div" tone="warn" weight="semibold" className="flex justify-between">
+              <dt>Give back in cash</dt>
+              <dd>{formatMoney(ticket.creditBack)}</dd>
+            </Text>
+          ) : null}
         </dl>
         {ticket.discountTooLarge ? (
           <Text tone="stop" size="sm">
-            The discount is bigger than the subtotal.
+            A discount is bigger than the price.
           </Text>
         ) : null}
 
-        <fieldset>
-          <legend className="mb-1.5 text-sm font-medium text-ink-soft">Payment</legend>
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-page p-1">
-            {(Object.keys(paymentLabel) as PaymentMethod[]).map((method) => (
-              <label
-                key={method}
-                className={cx(
-                  "cursor-pointer rounded-[10px] py-2 text-center text-sm font-semibold has-focus-visible:outline-2 has-focus-visible:outline-brand",
-                  ticket.payment === method ? "bg-surface text-ink shadow-card" : "text-muted hover:text-ink",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="payment"
-                  value={method}
-                  checked={ticket.payment === method}
-                  onChange={() => ticket.setPayment(method)}
-                  className="sr-only"
-                />
-                {paymentLabel[method]}
-              </label>
-            ))}
-          </div>
+        <fieldset disabled={ticket.coveredByCredit} className={ticket.coveredByCredit ? "hidden" : undefined}>
+          <legend className="mb-1.5 text-sm font-medium text-ink-soft">{t("Payment")}</legend>
+          <Choice
+            label="Payment"
+            options={payMethods.map((method) => ({ value: method, label: paymentLabel[method] }))}
+            value={ticket.payment}
+            onChange={ticket.setPayment}
+          />
+          <SplitPayment ticket={ticket} />
         </fieldset>
 
-        {ticket.payment === "CASH" ? <CashInput ticket={ticket} /> : null}
-        {ticket.payment === "QR" && khqr ? (
+        {ticket.payment === "CASH" && !ticket.coveredByCredit ? <CashInput ticket={ticket} /> : null}
+        {ticket.qrAmount > 0 && khqr ? (
           <Text tone="muted" size="sm">
-            The customer scans a KHQR for the exact total; the sale finishes once Bakong confirms it.
+            The customer scans a KHQR for {formatMoney(ticket.qrAmount)}; the sale finishes once Bakong confirms it.
           </Text>
         ) : null}
         {canBackdate ? <SaleTime ticket={ticket} /> : null}
 
+        {ticket.missingSerials ? (
+          <Text tone="warn" size="sm">
+            Scan the IMEI of each phone before charging.
+          </Text>
+        ) : null}
         <ErrorNote>{error}</ErrorNote>
 
         {/* Stays in reach at the bottom while the rest of the ticket scrolls. */}
@@ -148,10 +200,10 @@ export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, kh
             className="h-14 w-full text-lg"
           >
             {ticket.lines.length === 0
-              ? "Charge"
-              : ticket.payment === "QR" && khqr
-                ? `Show KHQR for ${formatMoney(ticket.total)}`
-                : `Charge ${formatMoney(ticket.total)}`}
+              ? t("Charge")
+              : ticket.qrAmount > 0 && khqr
+                ? `Show KHQR for ${formatMoney(ticket.qrAmount)}`
+                : `${t("Charge")} ${formatMoney(ticket.total - ticket.credit)}`}
           </Button>
         </div>
       </div>
@@ -159,28 +211,123 @@ export function TicketPanel({ ticket, canBackdate, charging, error, onCharge, kh
   );
 }
 
-function LineRow({ line, onChange }: { line: CartLine; onChange: (quantity: number) => void }) {
+function LineRow({ line, ticket }: { line: CartLine; ticket: Ticket }) {
+  const { product } = line;
+  const [discounting, setDiscounting] = useState(false);
+  const inStock = useResource(product.tracksSerial ? `serials-${product.id}` : null, () =>
+    products.serials(product.id),
+  );
+  const price = unitPrice(product);
+
   return (
-    <li className="flex items-center gap-3 rounded-xl border border-line p-2.5">
-      <ProductThumb product={line.product} size="sm" />
-      <div className="min-w-0 flex-1">
-        <p className="line-clamp-2 text-sm leading-snug font-semibold">{line.product.name}</p>
-        <Text tone="muted" size="sm">
-          {formatMoney(line.product.salePrice)}
-        </Text>
+    <li className="space-y-2.5 rounded-xl border border-line p-2.5">
+      <div className="flex items-center gap-3">
+        <ProductThumb product={product} size="sm" />
+        <div className="min-w-0 flex-1">
+          <p className="line-clamp-2 text-sm leading-snug font-semibold">{product.name}</p>
+          <button
+            type="button"
+            onClick={() => setDiscounting(true)}
+            title="Discount this item"
+            className="text-sm text-muted hover:text-brand-strong hover:underline"
+          >
+            {formatMoney(price)}
+            {product.promoPrice != null ? (
+              <span className="ml-1 line-through">{formatMoney(product.salePrice)}</span>
+            ) : null}
+          </button>
+        </div>
+
+        <QuantityStepper
+          name={product.name}
+          value={line.quantity}
+          max={product.branchUnit}
+          maxHint="No more in stock"
+          size="sm"
+          onChange={(quantity) => ticket.setQuantity(product.id, quantity)}
+        />
+
+        <span className="w-20 text-right text-sm font-semibold">{formatMoney(lineTotal(line))}</span>
       </div>
-
-      <QuantityStepper
-        name={line.product.name}
-        value={line.quantity}
-        max={line.product.availableUnit}
-        maxHint="No more in stock"
-        size="sm"
-        onChange={onChange}
-      />
-
-      <span className="w-20 text-right text-sm font-semibold">{formatMoney(lineTotal(line))}</span>
+      {discounting || lineDiscount(line) > 0 ? (
+        <label className="flex items-center gap-2 text-sm font-medium text-ink-soft">
+          {t("Line discount")} ($)
+          <Input
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="0.01"
+            value={line.discount}
+            onChange={(event) => ticket.updateLine(product.id, { discount: event.target.value })}
+            className="flex-1"
+          />
+        </label>
+      ) : null}
+      {product.tracksSerial ? (
+        <SerialsField
+          required
+          value={line.serials}
+          max={line.quantity}
+          suggestions={inStock.data?.map((unit) => unit.serial)}
+          onChange={(serials) => ticket.updateLine(product.id, { serials })}
+        />
+      ) : null}
     </li>
+  );
+}
+
+/** Part by card or QR, the rest by the chosen method. */
+function SplitPayment({ ticket }: { ticket: Ticket }) {
+  if (!ticket.splitMethod) {
+    return (
+      <TextButton
+        className="mt-2"
+
+        disabled={ticket.lines.length === 0}
+        onClick={() => ticket.setSplitMethod(ticket.payment === "CARD" ? "QR" : "CARD")}
+      >
+        {t("Split payment")}
+      </TextButton>
+    );
+  }
+  return (
+    <div className="mt-3 space-y-1.5 text-sm">
+      <div className="flex items-center gap-2">
+        <label htmlFor="split-amount" className="font-medium text-ink-soft">
+          {t("Pay a part by")}
+        </label>
+        <select
+          aria-label="Method for this part"
+          value={ticket.splitMethod}
+          onChange={(event) => ticket.setSplitMethod(event.target.value as "CARD" | "QR")}
+          className="h-10 rounded-[10px] border border-line-strong bg-surface px-2 font-semibold"
+        >
+          <option value="CARD">{t("Card")}</option>
+          <option value="QR">QR</option>
+        </select>
+        <Input
+          id="split-amount"
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step="0.01"
+          placeholder="0.00"
+          value={ticket.splitInput}
+          onChange={(event) => ticket.setSplitInput(event.target.value)}
+          className="min-w-0 flex-1"
+        />
+        <Button size="sm" variant="ghost" onClick={() => ticket.setSplitMethod(null)}>
+          Remove
+        </Button>
+      </div>
+      {ticket.splitProblem ? (
+        <Text tone="warn">Enter less than the total: the rest is paid by {t(paymentLabel[ticket.payment])}.</Text>
+      ) : (
+        <Text weight="semibold">
+          {t("Left to pay")} ({t(paymentLabel[ticket.payment])}): {formatMoney(ticket.due)}
+        </Text>
+      )}
+    </div>
   );
 }
 
@@ -210,7 +357,7 @@ function CashInput({ ticket }: { ticket: Ticket }) {
         ) : null}
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {cashSuggestions(ticket.total).map((amount) => (
+        {cashSuggestions(ticket.due).map((amount) => (
           <Suggestion
             key={amount}
             onClick={() => {
@@ -218,10 +365,10 @@ function CashInput({ ticket }: { ticket: Ticket }) {
               ticket.setReceivedKhr("");
             }}
           >
-            {amount === ticket.total ? "Exact $" : formatMoney(amount)}
+            {amount === ticket.due ? t("Exact $") : formatMoney(amount)}
           </Suggestion>
         ))}
-        {rielSuggestions(ticket.totalKhr).map((amount) => (
+        {rielSuggestions(ticket.dueKhr).map((amount) => (
           <Suggestion
             key={`khr-${amount}`}
             onClick={() => {
@@ -229,7 +376,7 @@ function CashInput({ ticket }: { ticket: Ticket }) {
               ticket.setReceived("");
             }}
           >
-            {amount === ticket.totalKhr ? "Exact ៛" : formatRiel(amount)}
+            {amount === ticket.dueKhr ? t("Exact ៛") : formatRiel(amount)}
           </Suggestion>
         ))}
       </div>
@@ -240,7 +387,7 @@ function CashInput({ ticket }: { ticket: Ticket }) {
             ticket.cashShort ? "bg-stop-soft text-stop" : "bg-brand-soft text-brand-strong",
           )}
         >
-          <span>{ticket.cashShort ? "Still owed" : "Change to give"}</span>
+          <span>{t(ticket.cashShort ? "Still owed" : "Change to give")}</span>
           <span className="text-right">
             <span className="block text-lg font-bold">{formatMoney(ticket.cashShort ? owed : ticket.change)}</span>
             {!ticket.cashShort && ticket.changeKhr ? (
@@ -271,7 +418,7 @@ function MoneyBox({
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink-soft">
-        {label}
+        {t(label)}
       </label>
       <input
         id={id}
@@ -316,6 +463,7 @@ function CustomerRow({ ticket }: { ticket: Ticket }) {
                 {customer.phone}
               </Text>
             ) : null}
+            {customer.points > 0 ? <Text as="span" tone="go">{` ${customer.points} pts`}</Text> : null}
           </span>
           <Button size="sm" variant="ghost" onClick={() => ticket.setCustomer(null)}>
             Remove
@@ -328,7 +476,7 @@ function CustomerRow({ ticket }: { ticket: Ticket }) {
           className="flex w-full items-center gap-2.5 rounded-xl border border-dashed border-line-strong px-3 py-2 text-sm font-semibold text-muted hover:border-brand hover:text-brand-strong"
         >
           <PersonIcon className="size-[18px]" />
-          Add customer
+          {t("Add customer")}
         </button>
       )}
       <CustomerPicker
@@ -350,13 +498,13 @@ function SaleTime({ ticket }: { ticket: Ticket }) {
 
   if (!ticket.saleTime) {
     return (
-      <button
-        type="button"
+      <TextButton
+        tone="muted"
+
         onClick={() => ticket.setSaleTime(max)}
-        className="text-sm font-semibold text-muted hover:text-ink"
       >
-        Record for an earlier time
-      </button>
+        {t("Record for an earlier time")}
+      </TextButton>
     );
   }
 
@@ -366,13 +514,13 @@ function SaleTime({ ticket }: { ticket: Ticket }) {
         <label htmlFor="sale-time" className="text-sm font-medium text-ink-soft">
           Sale time
         </label>
-        <button
-          type="button"
+        <TextButton
+          tone="muted"
+
           onClick={() => ticket.setSaleTime("")}
-          className="text-sm font-semibold text-muted hover:text-ink"
         >
           Use now
-        </button>
+        </TextButton>
       </div>
       <input
         id="sale-time"
@@ -406,14 +554,9 @@ function DiscountControl({
 }) {
   if (mode === "none") {
     return (
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => onModeChange("amount")}
-        className="text-sm font-semibold text-brand-strong hover:underline disabled:text-muted disabled:no-underline disabled:opacity-60"
-      >
-        Add a discount
-      </button>
+      <TextButton disabled={disabled} onClick={() => onModeChange("amount")}>
+        {t("Add a discount")}
+      </TextButton>
     );
   }
 

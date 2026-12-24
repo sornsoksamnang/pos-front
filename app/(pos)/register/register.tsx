@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { DiscountApprovalDialog, useDiscountLimit } from "@/components/admin-approval";
 import { BarcodeIcon, CartIcon, DrawerIcon } from "@/components/icons";
 import { KhqrPanel, useKhqrPayment } from "@/components/khqr";
 import { ReceiptSlip } from "@/components/receipt";
@@ -9,16 +10,33 @@ import { useSession } from "@/components/session-provider";
 import { OpenShiftForm } from "@/components/shift-forms";
 import { useStoreSettings } from "@/components/store-settings";
 import { useToast } from "@/components/toast";
-import { Button, Card, cx, Dialog, ErrorNote, Notice, Pager, Spinner, Text } from "@/components/ui";
-import { ApiError, errorMessage } from "@/lib/api";
-import { catalog, khqr as khqrApi, products, sales, shifts } from "@/lib/endpoints";
-import { formatMoney, formatRiel, formatTime } from "@/lib/format";
-import type { Khqr, NewSale, Product, Receipt } from "@/lib/types";
+import {
+  Button,
+  Card,
+  Checkbox,
+  cx,
+  Dialog,
+  ErrorNote,
+  Notice,
+  Pager,
+  Spinner,
+  Text,
+  TextButton,
+} from "@/components/ui";
+import { ApiError, errorMessage, isUnreachable } from "@/lib/api";
+import { catalog, findSerial, heldSales, khqr as khqrApi, products, sales, shifts } from "@/lib/endpoints";
+import { endExchange, useExchange } from "@/lib/exchange";
+import { formatMoney, formatRiel, formatTime, toIsoDate } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import { newClientId, queueSale, savedByBarcode, saveForOffline, searchSaved } from "@/lib/offline";
+import type { Approval, HeldSale, Khqr, NewSale, Product, Receipt } from "@/lib/types";
 import { useDebounced } from "@/lib/use-debounced";
 import { useResource } from "@/lib/use-resource";
+import { lineDiscount, lineTotal, unitPrice } from "./cart";
+import { HeldSalesDialog, HoldDialog } from "./held-sales";
 import { canSell, ProductCard } from "./product-card";
 import { TicketPanel } from "./ticket-panel";
-import { useTicket } from "./use-ticket";
+import { useTicket, type Ticket } from "./use-ticket";
 
 const PAGE_SIZE = 24;
 
@@ -43,13 +61,14 @@ export function Register() {
           <div className="space-y-4 px-5 pb-5">
             <OpenShiftForm onOpened={() => shift.reload()} />
             {isAdmin ? (
-              <button
-                type="button"
+              <TextButton
+                tone="muted"
+                className="w-full text-center"
+
                 onClick={() => setWithoutShift(true)}
-                className="w-full text-center text-sm font-semibold text-muted hover:text-ink"
               >
                 Sell without a shift (sales won&apos;t be in any drawer count)
-              </button>
+              </TextButton>
             ) : null}
           </div>
         </Card>
@@ -60,12 +79,66 @@ export function Register() {
   return <Till shiftOpenedAt={shift.data?.openedAt ?? null} />;
 }
 
+/** The slip for a sale made without a connection, worked out here instead of by the server. */
+function offlineReceipt(ticket: Ticket, sale: NewSale, saleDate: string, cashierName: string): Receipt {
+  return {
+    offline: true,
+    saleId: 0,
+    saleDate,
+    cashierName,
+    items: ticket.lines.map((line) => ({
+      productId: line.product.id,
+      productName: line.product.name,
+      unit: line.quantity,
+      unitPrice: line.product.salePrice ?? 0,
+      amount: lineTotal(line),
+      imagePath: line.product.imagePath,
+      discountAmount: lineDiscount(line),
+      promotionAmount: ((line.product.salePrice ?? 0) - unitPrice(line.product)) * line.quantity,
+      promotionName: line.product.promoName,
+      serials: line.serials,
+      warrantyUntil: null,
+    })),
+    payments: [{ method: "CASH", amount: ticket.total }],
+    pointsEarned: 0,
+    pointsRedeemed: 0,
+    pointsDiscount: 0,
+    customerPoints: null,
+    branchName: null,
+    exchangeOfSaleId: null,
+    subtotal: ticket.subtotal,
+    discountAmount: ticket.discount,
+    discountApprovedBy: null,
+    totalAmount: ticket.total,
+    paymentMethod: "CASH",
+    amountPaid: ticket.total + ticket.change,
+    changeAmount: ticket.change,
+    status: "COMPLETED",
+    taxRate: ticket.taxRate,
+    taxAmount: ticket.tax,
+    exchangeRate: ticket.exchangeRate,
+    totalKhr: ticket.totalKhr,
+    amountPaidKhr: sale.amountPaidKhr ?? null,
+    changeKhr: ticket.changeKhr,
+    customerId: ticket.customer?.id ?? null,
+    customerName: ticket.customer?.name ?? null,
+    customerPhone: ticket.customer?.phone ?? null,
+    refundedAmount: 0,
+    refunds: [],
+  };
+}
+
 function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
-  const { isAdmin } = useSession();
+  const { isAdmin, user } = useSession();
   const { settings } = useStoreSettings();
   const toast = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
-  const ticket = useTicket(settings);
+  const exchange = useExchange();
+  const ticket = useTicket(settings, exchange?.credit ?? 0);
+  const [holding, setHolding] = useState(false);
+  const [showHeld, setShowHeld] = useState(false);
+  // One id for as long as the sale stays the same: charging again after "no answer" can't sell it twice.
+  const attempt = useRef({ request: "", id: "" });
   const [scanning, setScanning] = useState(false);
 
   const [query, setQuery] = useState("");
@@ -77,8 +150,19 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
   const searchText = [brand, debouncedQuery].filter(Boolean).join(" ");
 
   const catalogue = useResource(`${searchText}|${inStockOnly}|${page}`, () =>
-    products.search({ q: searchText, inStock: inStockOnly, page, limit: PAGE_SIZE }),
+    products.search({ q: searchText, inStock: inStockOnly, page, limit: PAGE_SIZE }).catch((error: unknown) => {
+      if (isUnreachable(error)) return searchSaved(searchText, inStockOnly, page, PAGE_SIZE);
+      throw error;
+    }),
   );
+
+  // Keep a copy to sell from if the connection drops.
+  useEffect(() => {
+    const save = () => void saveForOffline().catch(() => {});
+    save();
+    const timer = window.setInterval(save, 10 * 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const brands = useResource("brands", () => catalog.brands());
   const khqrStatus = useResource("khqr-status", () => khqrApi.status());
   const khqrEnabled = khqrStatus.data?.enabled ?? false;
@@ -90,6 +174,8 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [charging, setCharging] = useState(false);
+  const needsAdmin = useDiscountLimit();
+  const [askingAdmin, setAskingAdmin] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
 
   // "/" jumps to the search box from anywhere on the register, like most till software.
@@ -104,9 +190,9 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  function add(product: Product) {
-    if (!ticket.add(product)) {
-      toast(`Only ${product.availableUnit} of ${product.name} in stock.`, "error");
+  function add(product: Product, serial?: string) {
+    if (!ticket.add(product, serial)) {
+      toast(`Only ${product.branchUnit} of ${product.name} in stock.`, "error");
       return;
     }
     setCheckoutError("");
@@ -121,15 +207,29 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
       try {
         const product = await products.byBarcode(typed);
         if (!canSell(product)) {
-          toast(`${product.name} is out of stock.`, "error");
+          toast(`${product.name} is ${product.active ? "out of stock" : "discontinued"}.`, "error");
         } else {
           add(product);
         }
         setQuery("");
         return;
       } catch (error) {
-        if (!(error instanceof ApiError && error.status === 404)) {
+        const saved = isUnreachable(error) ? savedByBarcode(typed) : undefined;
+        if (saved && canSell(saved)) {
+          add(saved);
+          setQuery("");
+          return;
+        }
+        if (!isUnreachable(error) && !(error instanceof ApiError && error.status === 404)) {
           toast(errorMessage(error), "error");
+          return;
+        }
+        // Not a barcode: it may be the IMEI of a phone in stock.
+        const unit = await findSerial(typed).catch(() => null);
+        if (unit) {
+          if (unit.status === "IN_STOCK") add(await products.get(unit.productId), unit.serial);
+          else toast(`IMEI ${unit.serial} (${unit.productName}) is not in stock.`, "error");
+          setQuery("");
           return;
         }
       } finally {
@@ -155,28 +255,89 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
     setUnusedKhqr(null);
     setReceipt(result);
     ticket.clear();
+    endExchange();
     catalogue.reload();
   }
 
-  async function charge() {
+  /** An ordinary sale, or the second half of an exchange. */
+  function submit(sale: NewSale) {
+    return exchange
+      ? sales.exchange(exchange.saleId, { items: exchange.items, reason: exchange.reason }, sale)
+      : sales.create(sale);
+  }
+
+  async function resume(held: HeldSale) {
+    if (ticket.lines.length > 0) throw new Error("Finish or hold the current sale first.");
+    const { cart } = await heldSales.resume(held.id);
+    if (!cart) return;
+    const saved = JSON.parse(cart) as Parameters<Ticket["restore"]>[0];
+    const latest = await Promise.all(saved.lines.map((line) => products.get(line.productId).catch(() => null)));
+    const short = ticket.restore(
+      saved,
+      latest.filter((p) => p !== null),
+    );
+    if (short.length > 0) toast(`Not enough in stock any more: ${short.join(", ")}.`, "error");
+    setShowHeld(false);
+  }
+
+  /** No connection: a plain cash sale is kept on this device and sent later. Says why not otherwise. */
+  function sellOffline(sale: NewSale): string {
+    if (exchange || sale.paymentMethod !== "CASH" || sale.otherPayments || sale.redeemPoints || sale.saleDate) {
+      return "No connection. Only a plain cash sale can be made offline: no card, QR, points or exchange.";
+    }
+    if (sale.discountApproval) return "No connection. A discount that needs an admin can't be approved offline.";
+    const now = new Date();
+    const saleDate = `${toIsoDate(now)}T${now.toTimeString().slice(0, 8)}`;
+    try {
+      queueSale({
+        id: sale.clientId!,
+        username: user!.username,
+        sale: { ...sale, offline: true, saleDate },
+        total: ticket.total,
+        items: ticket.lines.map((line) => `${line.quantity} × ${line.product.name}`).join(", "),
+      });
+    } catch {
+      return "This device's storage is full, so the sale can't be kept. Write it down instead.";
+    }
+    finish(offlineReceipt(ticket, sale, saleDate, user!.fullName || user!.username));
+    return "";
+  }
+
+  async function charge(approval?: Approval) {
     setCheckoutError("");
-    const usePaid = ticket.payment === "QR" && unusedKhqr !== null && unusedKhqr.amount === ticket.total;
-    if (ticket.payment === "QR" && khqrEnabled && !usePaid) {
+    if (!approval && needsAdmin(ticket.beforeDiscounts, ticket.givenByHand)) {
+      setAskingAdmin(true);
+      return;
+    }
+    const plain = ticket.toRequest();
+    const request = JSON.stringify(plain);
+    if (attempt.current.request !== request) attempt.current = { request, id: newClientId() };
+    const sale: NewSale = {
+      ...plain,
+      clientId: attempt.current.id,
+      ...(approval ? { discountApproval: approval } : {}),
+    };
+    const qrAmount = ticket.qrAmount;
+    const usePaid = qrAmount > 0 && unusedKhqr !== null && unusedKhqr.amount === qrAmount;
+    if (qrAmount > 0 && khqrEnabled && !usePaid) {
       setSheetOpen(false);
-      setKhqrSale({ sale: ticket.toRequest(), amount: ticket.total });
+      setKhqrSale({ sale, amount: qrAmount });
       return;
     }
     setCharging(true);
     try {
-      finish(
-        await sales.create(
-          usePaid
-            ? { ...ticket.toRequest(), amountPaid: unusedKhqr.amount, khqrPaymentId: unusedKhqr.id }
-            : ticket.toRequest(),
-        ),
-      );
+      finish(await submit(usePaid ? withKhqr(sale, unusedKhqr) : sale));
     } catch (error) {
+      if (isUnreachable(error)) {
+        setCheckoutError(sellOffline(sale));
+        return;
+      }
       setCheckoutError(errorMessage(error));
+      if (error instanceof ApiError && error.status === 409) {
+        // A price changed since it was put on the ticket: show the new one.
+        const latest = await Promise.all(ticket.lines.map((l) => products.get(l.product.id).catch(() => null)));
+        ticket.refresh(latest.filter((p) => p !== null));
+      }
     } finally {
       setCharging(false);
     }
@@ -190,10 +351,11 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
       error={
         checkoutError ||
         (unusedKhqr
-          ? `The customer already paid ${formatMoney(unusedKhqr.amount)} by KHQR (payment #${unusedKhqr.id}). Charge by QR for that total to finish the sale without paying again.`
+          ? `The customer already paid ${formatMoney(unusedKhqr.amount)} by KHQR (payment #${unusedKhqr.id}). Charge the same amount by QR to finish the sale without paying again.`
           : "")
       }
-      onCharge={charge}
+      onHold={exchange ? undefined : () => setHolding(true)}
+      onCharge={() => charge()}
       khqr={khqrEnabled}
     />
   );
@@ -208,9 +370,20 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
       )}
     >
       <section className="min-w-0">
+        {exchange ? (
+          <Notice tone="warn" className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <span>
+              Exchange for sale #{exchange.saleId}: {formatMoney(exchange.credit)} towards what the customer takes. The
+              returned goods go back into stock when you charge.
+            </span>
+            <Button size="sm" onClick={endExchange}>
+              Cancel exchange
+            </Button>
+          </Notice>
+        ) : null}
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <label className="relative min-w-60 flex-1">
-            <span className="sr-only">Search or scan a barcode</span>
+            <span className="sr-only">{t("Search or scan a barcode")}</span>
             <BarcodeIcon className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted" />
             <input
               ref={searchRef}
@@ -222,7 +395,7 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
                 setQuery(event.target.value);
                 setPage(1);
               }}
-              placeholder="Search or scan a barcode"
+              placeholder={t("Search or scan a barcode")}
               aria-busy={scanning || undefined}
               className="h-12 w-full rounded-xl border border-line bg-surface pr-12 pl-12 text-base shadow-card focus:border-brand focus:ring-4 focus:ring-brand/15 focus:outline-none"
             />
@@ -231,18 +404,20 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
             </kbd>
           </label>
 
-          <label className="flex h-12 cursor-pointer items-center gap-2 rounded-xl px-1 text-sm font-medium select-none">
-            <input
-              type="checkbox"
-              checked={inStockOnly}
-              onChange={(event) => {
-                setInStockOnly(event.target.checked);
-                setPage(1);
-              }}
-              className="size-4 accent-brand"
-            />
-            In stock only
-          </label>
+          <Checkbox
+            className="h-12 px-1"
+            checked={inStockOnly}
+            onChange={(event) => {
+              setInStockOnly(event.target.checked);
+              setPage(1);
+            }}
+          >
+            {t("In stock only")}
+          </Checkbox>
+
+          <Button variant="ghost" onClick={() => setShowHeld(true)}>
+            Held sales
+          </Button>
 
           {shiftOpenedAt ? (
             <Link
@@ -250,7 +425,7 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
               className="flex h-12 items-center gap-2 rounded-xl px-2 text-sm font-medium text-muted hover:text-ink"
             >
               <DrawerIcon className="size-[18px] text-brand" />
-              Shift since {formatTime(shiftOpenedAt)}
+              {t("Shift since")} {formatTime(shiftOpenedAt)}
             </Link>
           ) : null}
         </div>
@@ -258,7 +433,7 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
         {brandList.length > 0 ? (
           <div className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0">
             <BrandChip active={brand === null} onClick={() => pickBrand(null)}>
-              All brands
+              {t("All brands")}
             </BrandChip>
             {brandList.map((b) => (
               <BrandChip key={b.id} active={brand === b.name} onClick={() => pickBrand(b.name)}>
@@ -325,7 +500,7 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
                 {ticket.itemCount}
               </span>
             </span>
-            <span className="flex-1 text-left font-semibold">Review sale</span>
+            <span className="flex-1 text-left font-semibold">{t("Review sale")}</span>
             <span className="text-lg font-bold">{formatMoney(ticket.total)}</span>
           </button>
         </div>
@@ -335,10 +510,21 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
         {panel}
       </Dialog>
 
+      <DiscountApprovalDialog
+        open={askingAdmin}
+        discount={ticket.givenByHand}
+        onClose={() => setAskingAdmin(false)}
+        onApproved={(approval) => {
+          setAskingAdmin(false);
+          void charge(approval);
+        }}
+      />
+
       <Dialog open={khqrSale !== null} onClose={() => setKhqrSale(null)} title="Scan to pay" width="max-w-sm">
         {khqrSale ? (
           <RegisterKhqr
             sale={khqrSale.sale}
+            submit={submit}
             amount={khqrSale.amount}
             onPaid={setUnusedKhqr}
             onDone={finish}
@@ -347,19 +533,31 @@ function Till({ shiftOpenedAt }: { shiftOpenedAt: string | null }) {
         ) : null}
       </Dialog>
 
+      <HoldDialog
+        open={holding}
+        ticket={ticket}
+        onClose={() => setHolding(false)}
+        onHeld={() => {
+          setHolding(false);
+          setSheetOpen(false);
+          ticket.clear();
+        }}
+      />
+      <HeldSalesDialog open={showHeld} onClose={() => setShowHeld(false)} onResume={resume} />
+
       <Dialog open={receipt !== null} onClose={() => setReceipt(null)} title="Sale complete" width="max-w-sm">
         {receipt ? (
           <div className="space-y-5">
             {receipt.changeAmount ? (
               <Notice tone="go">
-                Give <strong>{formatMoney(receipt.changeAmount)}</strong>
+                {t("Give")} <strong>{formatMoney(receipt.changeAmount)}</strong>
                 {receipt.changeKhr ? (
                   <>
                     {" "}
-                    or <strong>{formatRiel(receipt.changeKhr)}</strong>
+                    {t("or")} <strong>{formatRiel(receipt.changeKhr)}</strong>
                   </>
                 ) : null}{" "}
-                in change.
+                {t("in change.")}
               </Notice>
             ) : null}
             <div className="rounded-xl bg-page py-4">
@@ -403,18 +601,29 @@ function BrandChip({ active, onClick, children }: { active: boolean; onClick: ()
   );
 }
 
+/** Puts the payment on the part of the sale that is paid by QR. */
+function withKhqr(sale: NewSale, payment: Khqr): NewSale {
+  if (sale.paymentMethod === "QR") return { ...sale, amountPaid: payment.amount, khqrPaymentId: payment.id };
+  return {
+    ...sale,
+    otherPayments: sale.otherPayments?.map((p) => (p.method === "QR" ? { ...p, khqrPaymentId: payment.id } : p)),
+  };
+}
+
 /**
  * The customer scans a KHQR for the total. Once Bakong confirms it the sale is rung up with that payment.
  * If ringing up fails after payment (say, stock ran out), the payment is kept and the cashier can try again.
  */
 function RegisterKhqr({
   sale,
+  submit,
   amount,
   onPaid,
   onDone,
   onCancel,
 }: {
   sale: NewSale;
+  submit: (sale: NewSale) => Promise<Receipt>;
   amount: number;
   onPaid: (payment: Khqr) => void;
   onDone: (receipt: Receipt) => void;
@@ -442,9 +651,7 @@ function RegisterKhqr({
     setSaving(true);
     setSaveError("");
     try {
-      onDone(
-        await sales.create({ ...sale, paymentMethod: "QR", amountPaid: payment.amount, khqrPaymentId: payment.id }),
-      );
+      onDone(await submit(withKhqr(sale, payment)));
     } catch (error) {
       setSaveError(errorMessage(error));
     } finally {

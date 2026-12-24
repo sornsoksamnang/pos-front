@@ -16,12 +16,15 @@ import {
   PersonIcon,
   ReceiptIcon,
   RegisterIcon,
+  SearchIcon,
   StoreIcon,
   TagIcon,
 } from "./icons";
 import { orders } from "@/lib/endpoints";
+import { language, switchLanguage, t } from "@/lib/i18n";
 import { formatDateTime } from "@/lib/format";
 import { useResource } from "@/lib/use-resource";
+import { OfflineBar } from "./offline";
 import { useSession } from "./session-provider";
 import { SignIn } from "./sign-in";
 import { StoreSettingsProvider, useStoreSettings } from "./store-settings";
@@ -41,6 +44,12 @@ const navigation = [
 
 /** Admin pages that are visited rarely: in the user menu rather than the tab bar. */
 const adminMenu = [
+  { href: "/purchases", label: "Purchases", icon: BoxIcon },
+  { href: "/promotions", label: "Promotions", icon: TagIcon },
+  { href: "/expenses", label: "Expenses", icon: DrawerIcon },
+  { href: "/stock-count", label: "Stock count", icon: BoxIcon },
+  { href: "/branches", label: "Branches", icon: StoreIcon },
+  { href: "/activity", label: "Activity log", icon: ReceiptIcon },
   { href: "/staff", label: "Staff", icon: PeopleIcon },
   { href: "/settings", label: "Store settings", icon: GearIcon },
 ];
@@ -88,7 +97,7 @@ function Frame({ children }: { children: React.ReactNode }) {
               <Link
                 key={href}
                 href={href}
-                title={label}
+                title={t(label)}
                 aria-current={isActive(href) ? "page" : undefined}
                 className={cx(
                   "flex items-center gap-2 rounded-[10px] px-2.5 py-2 text-sm font-semibold transition-colors xl:px-3",
@@ -97,7 +106,7 @@ function Frame({ children }: { children: React.ReactNode }) {
               >
                 <NavIcon className="size-[18px]" />
                 {/* Icons alone on small laptops, where nine labels don't fit beside the store name. */}
-                <span className={isActive(href) ? undefined : "hidden xl:inline"}>{label}</span>
+                <span className={isActive(href) ? undefined : "hidden xl:inline"}>{t(label)}</span>
                 {badge(href)}
               </Link>
             ))}
@@ -108,6 +117,8 @@ function Frame({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </header>
+
+      <OfflineBar />
 
       <div className="min-w-0 flex-1 pb-20 lg:pb-0">{children}</div>
 
@@ -127,7 +138,7 @@ function Frame({ children }: { children: React.ReactNode }) {
             )}
           >
             <NavIcon className="size-[22px]" />
-            {label}
+            {t(label)}
             <span className="absolute top-1 left-1/2 ml-1.5">{badge(href)}</span>
           </Link>
         ))}
@@ -185,7 +196,8 @@ function UserMenu() {
         <span className="hidden text-left text-sm leading-tight sm:block">
           <span className="block font-semibold">{name}</span>
           <Text as="span" tone="muted" className="block">
-            {isAdmin ? "Admin" : "Cashier"}
+            {t(isAdmin ? "Admin" : "Cashier")}
+            {user.branchName ? `, ${user.branchName}` : ""}
           </Text>
         </span>
       </button>
@@ -193,7 +205,7 @@ function UserMenu() {
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 mt-2 w-56 rounded-2xl border border-line bg-surface p-1.5 shadow-raised"
+          className="absolute right-0 mt-2 max-h-[calc(100dvh-5rem)] w-60 overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-raised"
         >
           <Text tone="muted" size="sm" className="px-3 py-2">
             Signed in as <span className="font-semibold text-ink">{user.username}</span>
@@ -214,10 +226,28 @@ function UserMenu() {
                   className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-medium hover:bg-page"
                 >
                   <MenuIcon className="size-[18px] text-muted" />
-                  {label}
+                  {t(label)}
                 </Link>
               ))
             : null}
+          <Link
+            role="menuitem"
+            href="/imei"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-medium hover:bg-page"
+          >
+            <SearchIcon className="size-[18px] text-muted" />
+            {t("Find an IMEI")}
+          </Link>
+          <button
+            role="menuitem"
+            type="button"
+            onClick={() => switchLanguage(language() === "km" ? "en" : "km")}
+            className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-medium hover:bg-page"
+          >
+            <PersonIcon className="size-[18px] text-muted" />
+            {language() === "km" ? "English" : "ភាសាខ្មែរ"}
+          </button>
           <a
             role="menuitem"
             href="/shop"
@@ -227,7 +257,7 @@ function UserMenu() {
             className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-medium hover:bg-page"
           >
             <StoreIcon className="size-[18px] text-muted" />
-            Open the online shop
+            {t("Open the online shop")}
           </a>
           <Link
             role="menuitem"
@@ -236,7 +266,7 @@ function UserMenu() {
             className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-medium hover:bg-page"
           >
             <KeyIcon className="size-[18px] text-muted" />
-            Change password
+            {t("Change password")}
           </Link>
           <button
             role="menuitem"
@@ -245,7 +275,7 @@ function UserMenu() {
             className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-medium text-stop hover:bg-stop-soft"
           >
             <ExitIcon className="size-[18px]" />
-            Sign out
+            {t("Sign out")}
           </button>
         </div>
       ) : null}
@@ -259,7 +289,7 @@ export function AdminOnly({ children }: { children: React.ReactNode }) {
   if (isAdmin) return children;
   return (
     <div className="mx-auto max-w-md p-10 text-center">
-      <h1 className="text-xl font-bold">Admins only</h1>
+      <h1 className="text-xl font-bold">{t("Admins only")}</h1>
       <Text tone="muted" className="mt-2">
         Ask an admin if you need something changed here.
       </Text>

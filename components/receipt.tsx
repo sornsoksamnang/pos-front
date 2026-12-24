@@ -2,6 +2,7 @@
 
 import { ProductThumb } from "@/components/product-thumb";
 import { formatDateTime, formatMoney, formatRiel, paymentLabel, roundMoney } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import type { Receipt, SaleStatus } from "@/lib/types";
 import { useStoreSettings } from "./store-settings";
 import { Badge, Text } from "./ui";
@@ -40,9 +41,14 @@ export function ReceiptSlip({ receipt }: { receipt: Receipt }) {
       <header className="text-center">
         <p className="text-base font-bold">{storeName}</p>
         {settings?.address ? <Text tone="muted">{settings.address}</Text> : null}
-        {settings?.phone ? <Text tone="muted">Tel {settings.phone}</Text> : null}
+        {settings?.phone ? (
+          <Text tone="muted">
+            {t("Tel")} {settings.phone}
+          </Text>
+        ) : null}
         <Text tone="muted" className="mt-2">
-          Receipt #{receipt.saleId}
+          {receipt.offline ? t("Sold offline: the number comes later") : `${t("Receipt")} #${receipt.saleId}`}
+          {receipt.branchName ? `, ${receipt.branchName}` : ""}
           <br />
           {date.toLocaleDateString("en-GB")}{" "}
           {date.toLocaleTimeString("en-GB", {
@@ -52,20 +58,20 @@ export function ReceiptSlip({ receipt }: { receipt: Receipt }) {
           {receipt.cashierName ? (
             <>
               <br />
-              Served by {receipt.cashierName}
+              {t("Served by")} {receipt.cashierName}
             </>
           ) : null}
           {receipt.customerName ? (
             <>
               <br />
-              Customer: {receipt.customerName}
+              {t("Customer")}: {receipt.customerName}
               {receipt.customerPhone ? ` (${receipt.customerPhone})` : ""}
             </>
           ) : null}
         </Text>
         {receipt.status === "VOIDED" ? (
           <Text tone="stop" weight="bold" className="mt-3 rounded border-2 border-stop px-2 py-1 tracking-wide">
-            VOID
+            {t("VOID")}
           </Text>
         ) : null}
       </header>
@@ -90,9 +96,29 @@ export function ReceiptSlip({ receipt }: { receipt: Receipt }) {
                 <span>{line.productName}</span>
                 <span>{formatMoney(line.amount)}</span>
               </div>
-              <div className="text-muted">
+              <Text as="div" tone="muted">
                 {line.unit} × {formatMoney(line.unitPrice)}
-              </div>
+              </Text>
+              {line.promotionAmount > 0 ? (
+                <Text as="div" tone="muted">
+                  {line.promotionName || t("Promotion")} −{formatMoney(line.promotionAmount)}
+                </Text>
+              ) : null}
+              {line.discountAmount > 0 ? (
+                <Text as="div" tone="muted">
+                  {t("Discount")} −{formatMoney(line.discountAmount)}
+                </Text>
+              ) : null}
+              {line.serials.map((serial) => (
+                <Text as="div" tone="muted" className="break-all" key={serial}>
+                  IMEI {serial}
+                </Text>
+              ))}
+              {line.warrantyUntil ? (
+                <Text as="div" tone="muted">
+                  {t("Warranty until")} {new Date(`${line.warrantyUntil}T00:00:00`).toLocaleDateString("en-GB")}
+                </Text>
+              ) : null}
             </div>
           </li>
         ))}
@@ -102,49 +128,94 @@ export function ReceiptSlip({ receipt }: { receipt: Receipt }) {
 
       <dl className="space-y-1 [&>div]:flex [&>div]:justify-between [&>div]:gap-3">
         <div>
-          <dt>Subtotal</dt>
+          <dt>{t("Subtotal")}</dt>
           <dd>{formatMoney(receipt.subtotal)}</dd>
         </div>
         {discount > 0 ? (
           <div>
-            <dt>Discount</dt>
+            <dt>{t("Discount")}</dt>
             <dd>−{formatMoney(discount)}</dd>
           </div>
         ) : null}
+        {receipt.pointsDiscount > 0 ? (
+          <div>
+            <dt>
+              {receipt.pointsRedeemed} {t("Points")}
+            </dt>
+            <dd>−{formatMoney(receipt.pointsDiscount)}</dd>
+          </div>
+        ) : null}
+        {receipt.discountApprovedBy ? (
+          <Text as="div" tone="muted" className="no-print">
+            <dt>Discount approved by</dt>
+            <dd>{receipt.discountApprovedBy}</dd>
+          </Text>
+        ) : null}
         {receipt.taxAmount > 0 ? (
           <div>
-            <dt>VAT {receipt.taxRate}%</dt>
+            <dt>
+              {t("VAT")} {receipt.taxRate}%
+            </dt>
             <dd>{formatMoney(receipt.taxAmount)}</dd>
           </div>
         ) : null}
         <div className="pt-1 text-base font-bold">
-          <dt>Total</dt>
+          <dt>{t("Total")}</dt>
           <dd>{formatMoney(receipt.totalAmount)}</dd>
         </div>
         {receipt.totalKhr != null ? (
           <div className="font-semibold">
-            <dt>In riel</dt>
+            <dt>{t("In riel")}</dt>
             <dd>{formatRiel(receipt.totalKhr)}</dd>
           </div>
         ) : null}
-        <div className="text-muted">
-          <dt>Paid by {paymentLabel[receipt.paymentMethod].toLowerCase()}</dt>
-          <dd className="text-right">{paid}</dd>
-        </div>
+        {receipt.payments.length > 1 ? (
+          receipt.payments.map((part) => (
+            <Text as="div" tone="muted" key={part.method}>
+              <dt>{t(paymentLabel[part.method])}</dt>
+              <dd>{formatMoney(part.amount)}</dd>
+            </Text>
+          ))
+        ) : (
+          <Text as="div" tone="muted">
+            <dt>
+              {t("Paid by")} {t(paymentLabel[receipt.paymentMethod])}
+            </dt>
+            <dd className="text-right">{paid}</dd>
+          </Text>
+        )}
         {receipt.changeAmount ? (
-          <div className="text-muted">
-            <dt>Change</dt>
+          <Text as="div" tone="muted">
+            <dt>{t("Change")}</dt>
             <dd className="text-right">
               {formatMoney(receipt.changeAmount)}
               {receipt.changeKhr ? ` / ${formatRiel(receipt.changeKhr)}` : null}
             </dd>
-          </div>
+          </Text>
         ) : null}
         {rate ? (
-          <div className="text-muted">
-            <dt>Rate</dt>
+          <Text as="div" tone="muted">
+            <dt>{t("Rate")}</dt>
             <dd>$1 = {formatRiel(rate)}</dd>
-          </div>
+          </Text>
+        ) : null}
+        {receipt.pointsEarned > 0 ? (
+          <Text as="div" tone="muted">
+            <dt>{t("Points earned")}</dt>
+            <dd>{receipt.pointsEarned}</dd>
+          </Text>
+        ) : null}
+        {receipt.customerPoints ? (
+          <Text as="div" tone="muted">
+            <dt>{t("Points balance")}</dt>
+            <dd>{receipt.customerPoints}</dd>
+          </Text>
+        ) : null}
+        {receipt.exchangeOfSaleId ? (
+          <Text as="div" tone="muted">
+            <dt>{t("Exchange")}</dt>
+            <dd>#{receipt.exchangeOfSaleId}</dd>
+          </Text>
         ) : null}
       </dl>
 
@@ -156,7 +227,8 @@ export function ReceiptSlip({ receipt }: { receipt: Receipt }) {
               <li key={refund.id}>
                 <div className="flex justify-between gap-3 font-semibold">
                   <span>
-                    {refund.kind === "VOID" ? "Voided" : "Refund"} {formatDateTime(refund.refundDate)}
+                    {t(refund.kind === "VOID" ? "Voided" : refund.method === "CREDIT" ? "Exchange" : "Refund")}{" "}
+                    {formatDateTime(refund.refundDate)}
                   </span>
                   <span>−{formatMoney(refund.amount)}</span>
                 </div>
@@ -176,7 +248,7 @@ export function ReceiptSlip({ receipt }: { receipt: Receipt }) {
       ) : null}
 
       <Text tone="muted" className="mt-5 text-center whitespace-pre-line">
-        {settings?.receiptFooter || "Thank you for shopping with us."}
+        {settings?.receiptFooter || t("Thank you for shopping with us.")}
       </Text>
     </article>
   );

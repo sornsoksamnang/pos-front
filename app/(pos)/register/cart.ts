@@ -4,19 +4,40 @@ import type { Product } from "@/lib/types";
 export interface CartLine {
   product: Product;
   quantity: number;
+  serials: string[];
+  /** Dollars off this line, as typed. */
+  discount: string;
+}
+
+/** Everything that decides the total. */
+export interface CartOptions {
+  mode: DiscountMode;
+  discountInput: number;
+  taxRate: number;
+  /** Dollars taken off by the customer's points. */
+  pointsDiscount: number;
 }
 
 export type DiscountMode = "none" | "amount" | "percent";
 
 export function lineTotal(line: CartLine) {
-  return roundMoney((line.product.salePrice ?? 0) * line.quantity);
+  return roundMoney(unitPrice(line.product) * line.quantity - lineDiscount(line));
+}
+
+/** Today's price: the promotion's while one runs. */
+export function unitPrice(product: Product) {
+  return product.promoPrice ?? product.salePrice ?? 0;
+}
+
+export function lineDiscount(line: CartLine) {
+  return Math.max(0, roundMoney(Number(line.discount) || 0));
 }
 
 /**
  * Mirrors SaleServiceImpl#applyTotals on the server so the ticket shows what the receipt will say:
- * discount first, then VAT on what's left.
+ * line discounts, then the sale's discount, then points, then VAT on what's left.
  */
-export function priceCart(lines: CartLine[], mode: DiscountMode, discountInput: number, taxRate = 0) {
+export function priceCart(lines: CartLine[], { mode, discountInput, taxRate, pointsDiscount }: CartOptions) {
   const subtotal = roundMoney(lines.reduce((sum, line) => sum + lineTotal(line), 0));
   const value = Number.isFinite(discountInput) && discountInput > 0 ? discountInput : 0;
 
@@ -24,11 +45,24 @@ export function priceCart(lines: CartLine[], mode: DiscountMode, discountInput: 
   if (mode === "amount") discount = roundMoney(value);
   if (mode === "percent") discount = roundMoney((subtotal * Math.min(value, 100)) / 100);
 
-  const discountTooLarge = discount > subtotal;
+  const discountTooLarge = discount > subtotal || lines.some((line) => lineTotal(line) < 0);
   const afterDiscount = discountTooLarge ? subtotal : roundMoney(subtotal - discount);
-  const tax = roundMoney((afterDiscount * taxRate) / 100);
-  const total = roundMoney(afterDiscount + tax);
-  return { subtotal, discount, tax, total, discountTooLarge };
+  const pointsTooMany = pointsDiscount > afterDiscount;
+  const taxable = pointsTooMany ? afterDiscount : roundMoney(afterDiscount - pointsDiscount);
+  const tax = roundMoney((taxable * taxRate) / 100);
+  const total = roundMoney(taxable + tax);
+  // What counts towards a cashier's limit: everything taken off by hand.
+  const lineDiscounts = roundMoney(lines.reduce((sum, line) => sum + lineDiscount(line), 0));
+  return {
+    subtotal,
+    discount,
+    tax,
+    total,
+    discountTooLarge,
+    pointsTooMany,
+    givenByHand: roundMoney(discount + lineDiscounts),
+    beforeDiscounts: roundMoney(subtotal + lineDiscounts),
+  };
 }
 
 /** Riel shortcuts: the exact amount, then the next round 10,000 / 50,000 / 100,000 above it. */

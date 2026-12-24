@@ -5,12 +5,12 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { ProductThumb } from "@/components/product-thumb";
 import { Badge, Button, Card, cx, ErrorNote, Field, Notice, Spinner, Text, TextLink, type Tone } from "@/components/ui";
-import { errorMessage } from "@/lib/api";
 import { shopAccount } from "@/lib/endpoints";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import type { OrderStatus, ShopOrder } from "@/lib/types";
 import { loadShopSession } from "@/lib/shop-session";
 import { useResource } from "@/lib/use-resource";
+import { useAction } from "@/lib/use-submit";
 import { useShopper } from "../shopper";
 
 /** What a shopper reads for each status; staff see their own wording on the Orders screen. */
@@ -33,24 +33,21 @@ function SignInOrRegister() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, setError, act } = useAction();
   const registering = mode === "register";
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      signIn(
-        registering
-          ? await shopAccount.register({ name, phone, password })
-          : await shopAccount.login({ phone, password }),
-      );
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
+    await act(
+      async () => {
+        signIn(
+          registering
+            ? await shopAccount.register({ name, phone, password })
+            : await shopAccount.login({ phone, password }),
+        );
+      },
+      { stayBusy: true },
+    );
   }
 
   return (
@@ -294,8 +291,7 @@ function SettingsForm({
   onSubmit: (values: Record<string, string>) => Promise<unknown>;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useAction();
   const [saved, setSaved] = useState("");
 
   return (
@@ -304,18 +300,12 @@ function SettingsForm({
         className="space-y-4 px-5 pb-5"
         onSubmit={async (event) => {
           event.preventDefault();
-          setBusy(true);
-          setError("");
           setSaved("");
-          try {
+          await act(async () => {
             await onSubmit(values);
             setSaved(done);
             if (resetAfter) setValues({});
-          } catch (err) {
-            setError(errorMessage(err));
-          } finally {
-            setBusy(false);
-          }
+          });
         }}
       >
         {fields(values, (key, value) => {

@@ -2,14 +2,18 @@
 
 import { ProductThumb } from "@/components/product-thumb";
 import { useState } from "react";
+import { DiscountApprovalDialog, useDiscountLimit } from "@/components/admin-approval";
+import { useSession } from "@/components/session-provider";
 import { useStoreSettings } from "@/components/store-settings";
 import { useToast } from "@/components/toast";
-import { Button, cx, ErrorNote, Field, Notice, Spinner, Text } from "@/components/ui";
+import { Button, Choice, ErrorNote, Field, Notice, SelectField, Spinner, Text } from "@/components/ui";
+import { SerialsField } from "@/components/serials-field";
 import { errorMessage } from "@/lib/api";
 import { orders } from "@/lib/endpoints";
 import { formatDateTime, formatMoney, formatRiel, paymentLabel, roundMoney, toRiel } from "@/lib/format";
-import type { OnlineOrder, OrderStatus, PaymentMethod, Receipt } from "@/lib/types";
+import type { Approval, OnlineOrder, OrderRefundMethod, OrderStatus, PaymentMethod, Receipt } from "@/lib/types";
 import { useResource } from "@/lib/use-resource";
+import { useAction } from "@/lib/use-submit";
 import { OrderStatusBadge } from "./orders";
 
 type Mode = "view" | "cancel" | "ring-up";
@@ -28,8 +32,7 @@ export function OrderDetail({
   const toast = useToast();
   const order = useResource(`order-${orderId}`, () => orders.get(orderId));
   const [mode, setMode] = useState<Mode>("view");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useAction();
   const [verifying, setVerifying] = useState(false);
   const [verifyNote, setVerifyNote] = useState("");
 
@@ -59,19 +62,13 @@ export function OrderDetail({
   }
 
   async function move(status: OrderStatus, reason?: string) {
-    setBusy(true);
-    setError("");
-    try {
+    await act(async () => {
       await orders.setStatus(o.id, status, reason);
       toast(status === "CANCELLED" ? `Order ${o.code} cancelled.` : `Order ${o.code} updated.`);
       setMode("view");
       order.reload();
       onChanged();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   if (mode === "cancel") {
@@ -106,10 +103,12 @@ export function OrderDetail({
       </div>
 
       {o.paidAt ? (
-        <Notice tone={o.status === "CANCELLED" ? "stop" : "go"}>
+        <Notice tone={o.status === "CANCELLED" && !o.refundedAt ? "stop" : "go"}>
           <strong>Paid {formatMoney(o.paidAmount)} by KHQR</strong> on {formatDateTime(o.paidAt)}.{" "}
           {o.status === "CANCELLED"
-            ? "The order was cancelled: refund the customer."
+            ? o.refundedAt
+              ? null
+              : "The order was cancelled: refund the customer."
             : o.status === "COMPLETED"
               ? null
               : "Hand it over without taking money."}
@@ -125,6 +124,23 @@ export function OrderDetail({
           </Button>
           {verifyNote ? <p className="font-medium text-ink">{verifyNote}</p> : null}
         </Notice>
+      ) : null}
+
+      {o.refundedAt ? (
+        <Notice tone="go">
+          <strong>Refunded {o.refundMethod === "CASH" ? "in cash" : "by bank transfer"}</strong> on{" "}
+          {formatDateTime(o.refundedAt)}
+          {o.refundedBy ? ` by ${o.refundedBy}` : ""}.{o.refundNote ? ` ${o.refundNote}` : ""}
+        </Notice>
+      ) : o.status === "CANCELLED" && o.paidAt ? (
+        <RefundForm
+          order={o}
+          onRefunded={() => {
+            toast(`Refund of order ${o.code} recorded.`);
+            order.reload();
+            onChanged();
+          }}
+        />
       ) : null}
 
       <div className="rounded-xl bg-page p-3.5">
@@ -215,6 +231,50 @@ export function OrderDetail({
   );
 }
 
+/** The money goes back outside the app (or from the drawer); this records that it did. */
+function RefundForm({ order, onRefunded }: { order: OnlineOrder; onRefunded: () => void }) {
+  const { isAdmin } = useSession();
+  const [method, setMethod] = useState<OrderRefundMethod>("TRANSFER");
+  const [note, setNote] = useState("");
+  const { busy, error, act } = useAction();
+  if (!isAdmin) return <Text tone="muted">An admin records the refund here once the money is given back.</Text>;
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    await act(
+      async () => {
+        await orders.refund(order.id, method, note || undefined);
+        onRefunded();
+      },
+      { stayBusy: true },
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3 rounded-xl border border-line p-3.5">
+      <SelectField
+        label="Money given back by"
+        value={method}
+        onChange={(e) => setMethod(e.target.value as OrderRefundMethod)}
+      >
+        <option value="TRANSFER">Bank transfer</option>
+        <option value="CASH">Cash from your open drawer</option>
+      </SelectField>
+      <Field
+        label="Note"
+        maxLength={255}
+        placeholder="e.g. transfer reference"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+      />
+      <ErrorNote>{error}</ErrorNote>
+      <Button type="submit" variant="primary" className="w-full" busy={busy}>
+        Record refund of {formatMoney(order.paidAmount)}
+      </Button>
+    </form>
+  );
+}
+
 function CancelForm({
   order,
   busy,
@@ -265,6 +325,30 @@ function CancelForm({
 
 const methods: PaymentMethod[] = ["CASH", "CARD", "QR"];
 
+/** One IMEI box for each product on the order that needs them. */
+function OrderSerials({
+  order,
+  value,
+  onChange,
+}: {
+  order: OnlineOrder;
+  value: Record<number, string[]>;
+  onChange: (value: Record<number, string[]>) => void;
+}) {
+  return order.items
+    .filter((item) => item.tracksSerial)
+    .map((item) => (
+      <SerialsField
+        key={item.productId}
+        label={`IMEI: ${item.productName}`}
+        required
+        max={item.quantity}
+        value={value[item.productId] ?? []}
+        onChange={(serials) => onChange({ ...value, [item.productId]: serials })}
+      />
+    ));
+}
+
 function RingUpForm({
   order,
   onBack,
@@ -278,103 +362,133 @@ function RingUpForm({
   const [method, setMethod] = useState<PaymentMethod>("CASH");
   const [dollars, setDollars] = useState("");
   const [riel, setRiel] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [discountInput, setDiscountInput] = useState("");
+  const [askingAdmin, setAskingAdmin] = useState(false);
+  const needsAdmin = useDiscountLimit();
+  const [serials, setSerials] = useState<Record<number, string[]>>({});
+  const { busy, error, act } = useAction();
 
   const taxRate = settings?.taxRate ?? 0;
-  const total = roundMoney(order.subtotal + roundMoney((order.subtotal * taxRate) / 100));
+  const discount = Math.min(roundMoney(Number(discountInput) || 0), order.subtotal);
+  const afterDiscount = roundMoney(order.subtotal - discount);
+  const total = roundMoney(afterDiscount + roundMoney((afterDiscount * taxRate) / 100));
   const rate = settings?.exchangeRate ?? null;
 
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const exact = !dollars && !riel;
-      const receipt = await orders.complete(order.id, {
-        paymentMethod: method,
-        amountPaid: method === "CASH" ? (exact ? total : Number(dollars) || undefined) : undefined,
-        amountPaidKhr: method === "CASH" && riel ? Number(riel) : undefined,
-      });
-      onCompleted(receipt);
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
+  async function take(approval?: Approval) {
+    if (!approval && needsAdmin(order.subtotal, discount)) {
+      setAskingAdmin(true);
+      return;
     }
+    await act(
+      async () => {
+        const exact = !dollars && !riel;
+        const receipt = await orders.complete(order.id, {
+          paymentMethod: method,
+          amountPaid: method === "CASH" ? (exact ? total : Number(dollars) || undefined) : undefined,
+          amountPaidKhr: method === "CASH" && riel ? Number(riel) : undefined,
+          discountAmount: discount > 0 ? discount : undefined,
+          discountApproval: approval,
+          serials,
+        });
+        onCompleted(receipt);
+      },
+      { stayBusy: true },
+    );
   }
 
   return (
-    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto">
-      <div className="rounded-xl bg-page p-4">
-        <Text tone="muted">
-          {order.code} for {order.customerName}
-        </Text>
-        <p className="text-3xl font-bold tabular-nums">{formatMoney(total)}</p>
-        {rate ? <Text tone="muted">{formatRiel(toRiel(total, rate))}</Text> : null}
-        <Text tone="muted" size="sm" className="mt-1">
-          {taxRate > 0 ? `Includes VAT ${taxRate}%. ` : ""}Charged at today&apos;s prices.
-        </Text>
-      </div>
-
-      <fieldset>
-        <legend className="mb-2 font-semibold">Payment</legend>
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-page p-1">
-          {methods.map((m) => (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={method === m}
-              onClick={() => setMethod(m)}
-              className={cx(
-                "rounded-[10px] py-2.5 text-sm font-semibold",
-                method === m ? "bg-surface text-ink shadow-card" : "text-muted",
-              )}
-            >
-              {paymentLabel[m]}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-
-      {method === "CASH" ? (
-        <div className="grid grid-cols-2 gap-3">
-          <Field
-            label="Cash received ($)"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step="0.01"
-            value={dollars}
-            onChange={(e) => setDollars(e.target.value)}
-            placeholder={total.toFixed(2)}
-          />
-          <Field
-            label="Riel"
-            type="number"
-            inputMode="numeric"
-            min={0}
-            step="100"
-            value={riel}
-            onChange={(e) => setRiel(e.target.value)}
-            placeholder="0"
-          />
-          <Text tone="muted" size="sm" className="col-span-2">
-            Leave both empty if the customer paid the exact amount.
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void take();
+        }}
+        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto"
+      >
+        <div className="rounded-xl bg-page p-4">
+          <Text tone="muted">
+            {order.code} for {order.customerName}
+          </Text>
+          <p className="text-3xl font-bold tabular-nums">{formatMoney(total)}</p>
+          {rate ? <Text tone="muted">{formatRiel(toRiel(total, rate))}</Text> : null}
+          <Text tone="muted" size="sm" className="mt-1">
+            {taxRate > 0 ? `Includes VAT ${taxRate}%. ` : ""}Charged at the prices when it was ordered.
           </Text>
         </div>
-      ) : null}
 
-      {error ? <ErrorNote>{error}</ErrorNote> : null}
+        <fieldset>
+          <legend className="mb-2 font-semibold">Payment</legend>
+          <Choice
+            label="Payment"
+            options={methods.map((m) => ({ value: m, label: paymentLabel[m] }))}
+            value={method}
+            onChange={setMethod}
+          />
+        </fieldset>
 
-      <div className="mt-auto flex gap-2">
-        <Button className="flex-1" onClick={onBack}>
-          Back
-        </Button>
-        <Button type="submit" variant="primary" className="h-12 flex-[2]" busy={busy}>
-          Take {formatMoney(total)}
-        </Button>
-      </div>
-    </form>
+        {method === "CASH" ? (
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              label="Cash received ($)"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="0.01"
+              value={dollars}
+              onChange={(e) => setDollars(e.target.value)}
+              placeholder={total.toFixed(2)}
+            />
+            <Field
+              label="Riel"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              step="100"
+              value={riel}
+              onChange={(e) => setRiel(e.target.value)}
+              placeholder="0"
+            />
+            <Text tone="muted" size="sm" className="col-span-2">
+              Leave both empty if the customer paid the exact amount.
+            </Text>
+          </div>
+        ) : null}
+
+        <Field
+          label="Discount ($)"
+          type="number"
+          inputMode="decimal"
+          min={0}
+          max={order.subtotal}
+          step="0.01"
+          value={discountInput}
+          onChange={(e) => setDiscountInput(e.target.value)}
+          placeholder="0.00"
+        />
+
+        <OrderSerials order={order} value={serials} onChange={setSerials} />
+
+        {error ? <ErrorNote>{error}</ErrorNote> : null}
+
+        <div className="mt-auto flex gap-2">
+          <Button className="flex-1" onClick={onBack}>
+            Back
+          </Button>
+          <Button type="submit" variant="primary" className="h-12 flex-[2]" busy={busy}>
+            Take {formatMoney(total)}
+          </Button>
+        </div>
+      </form>
+      <DiscountApprovalDialog
+        open={askingAdmin}
+        discount={discount}
+        onClose={() => setAskingAdmin(false)}
+        onApproved={(approval) => {
+          setAskingAdmin(false);
+          void take(approval);
+        }}
+      />
+    </>
   );
 }
 
@@ -388,19 +502,14 @@ function HandOverForm({
   onBack: () => void;
   onCompleted: (receipt: Receipt) => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [serials, setSerials] = useState<Record<number, string[]>>({});
+  const { busy, error, act } = useAction();
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      onCompleted(await orders.complete(order.id, { paymentMethod: "QR" }));
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
+    await act(async () => onCompleted(await orders.complete(order.id, { paymentMethod: "QR", serials })), {
+      stayBusy: true,
+    });
   }
 
   return (
@@ -412,6 +521,7 @@ function HandOverForm({
         <p className="text-3xl font-bold tabular-nums">Paid {formatMoney(order.paidAmount)}</p>
         <p className="mt-1 text-sm">By KHQR on {order.paidAt ? formatDateTime(order.paidAt) : ""}. Take no money.</p>
       </div>
+      <OrderSerials order={order} value={serials} onChange={setSerials} />
       {error ? <ErrorNote>{error}</ErrorNote> : null}
       <div className="mt-auto flex gap-2">
         <Button className="flex-1" onClick={onBack}>

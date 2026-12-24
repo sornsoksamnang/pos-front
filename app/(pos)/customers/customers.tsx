@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { CustomerForm } from "@/components/customer-form";
-import { SearchIcon } from "@/components/icons";
 import { SaleStatusBadge } from "@/components/receipt";
 import { SaleDialog } from "@/components/sale-dialog";
 import { useSession } from "@/components/session-provider";
@@ -12,11 +11,12 @@ import {
   Dialog,
   EmptyRow,
   ErrorNote,
-  Input,
   Page,
   PageHeader,
   Pager,
+  SearchField,
   Spinner,
+  Stat,
   Table,
   Text,
 } from "@/components/ui";
@@ -46,20 +46,16 @@ export function Customers() {
         </Button>
       </PageHeader>
 
-      <label className="relative mb-4 block max-w-md">
-        <span className="sr-only">Search customers</span>
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-muted" />
-        <Input
-          type="search"
-          placeholder="Name or phone"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setPage(1);
-          }}
-          className="pl-10"
-        />
-      </label>
+      <SearchField
+        label="Search customers"
+        placeholder="Name or phone"
+        value={query}
+        onChange={(value) => {
+          setQuery(value);
+          setPage(1);
+        }}
+        className="mb-4 max-w-md"
+      />
 
       <ErrorNote>{list.error}</ErrorNote>
 
@@ -70,6 +66,7 @@ export function Customers() {
             <th>Phone</th>
             <th className="text-right">Visits</th>
             <th className="text-right">Spent</th>
+            <th className="text-right">Points</th>
             <th className="hidden md:table-cell">Last visit</th>
           </>
         }
@@ -80,18 +77,19 @@ export function Customers() {
             <td className="text-muted">{customer.phone ?? "–"}</td>
             <td className="text-right tabular-nums">{customer.visits}</td>
             <td className="text-right font-semibold tabular-nums">{formatMoney(customer.totalSpent)}</td>
+            <td className="text-right tabular-nums">{customer.points}</td>
             <td className="hidden text-muted md:table-cell">
               {customer.lastVisit ? formatDateTime(customer.lastVisit) : "Not yet"}
             </td>
           </tr>
         ))}
         {list.data && rows.length === 0 ? (
-          <EmptyRow colSpan={5}>
+          <EmptyRow colSpan={6}>
             {search ? `No customer matches “${search}”.` : "No customers yet. Add one here or from the register."}
           </EmptyRow>
         ) : null}
         {!list.data && list.loading ? (
-          <EmptyRow colSpan={5}>
+          <EmptyRow colSpan={6}>
             <Spinner />
           </EmptyRow>
         ) : null}
@@ -167,18 +165,9 @@ function CustomerDetail({ customerId, onChanged }: { customerId: number; onChang
       </div>
 
       <dl className="grid grid-cols-2 gap-3">
-        <div className="rounded-xl bg-page p-3.5">
-          <Text as="dt" tone="muted" size="sm">
-            Spent
-          </Text>
-          <dd className="text-xl font-bold">{formatMoney(c.totalSpent)}</dd>
-        </div>
-        <div className="rounded-xl bg-page p-3.5">
-          <Text as="dt" tone="muted" size="sm">
-            Visits
-          </Text>
-          <dd className="text-xl font-bold">{c.visits}</dd>
-        </div>
+        <Stat label="Spent" value={formatMoney(c.totalSpent)} />
+        <Stat label="Visits" value={c.visits} />
+        <Stat label="Points" value={c.points} />
       </dl>
 
       {isAdmin ? (
